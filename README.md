@@ -1,1 +1,124 @@
 # contact_creator
+
+YouTube에서 채널을 검색하고, 구독자 수·국가·키워드 등 조건으로 필터링한 뒤, 채널 소개글에서 찾은 contact 이메일로 협업 메일을 보내는 CLI입니다.
+
+## 기능
+
+1. **검색** — YouTube Data API로 채널 검색
+2. **필터** — 구독자 수, 영상 수, 국가, 포함/제외 키워드, 이메일 유무
+3. **이메일 추출** — 채널 설명/브랜딩 텍스트에서 주소 파싱
+4. **발송** — Jinja 템플릿으로 개인화된 메일 작성 (기본값: dry-run)
+
+## 준비물
+
+- Python 3.11+
+- [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) API 키
+- (실제 발송 시) SMTP 계정 — Gmail이면 [앱 비밀번호](https://myaccount.google.com/apppasswords) 권장
+
+## 설치
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+cp .env.example .env
+# .env에 YOUTUBE_API_KEY 등 입력
+```
+
+## 사용법
+
+### 1) 채널 검색
+
+```bash
+contact-creator search \
+  -q "뷰티 리뷰" \
+  -n 30 \
+  --min-subs 5000 \
+  --max-subs 200000 \
+  --countries KR \
+  --include "비즈니스,협업,문의" \
+  --region KR \
+  --lang ko \
+  -o output/channels.csv
+```
+
+결과 CSV에는 채널명, URL, 구독자, 추출된 이메일이 저장됩니다.
+
+### 2) 메일 미리보기
+
+```bash
+contact-creator preview-email \
+  -i output/channels.csv \
+  --brand "든다" \
+  --pitch "신제품 체험단 및 콘텐츠 협업을 제안드립니다." \
+  --body-file templates/body.txt.j2 \
+  --subject-file templates/subject.txt.j2
+```
+
+### 3) 메일 발송 (기본 dry-run)
+
+```bash
+# 미리보기만 (실제 발송 안 함)
+contact-creator send \
+  -i output/channels.csv \
+  --brand "든다" \
+  --pitch "신제품 체험단 및 콘텐츠 협업을 제안드립니다." \
+  --body-file templates/body.txt.j2 \
+  --limit 5
+
+# 실제 발송 (확인 프롬프트 있음)
+contact-creator send \
+  -i output/channels.csv \
+  --brand "든다" \
+  --pitch "신제품 체험단 및 콘텐츠 협업을 제안드립니다." \
+  --real \
+  --yes
+```
+
+`.env`의 `DRY_RUN=true`가 기본입니다. `--real`을 주거나 `DRY_RUN=false`로 바꿔야 실제 발송됩니다.
+
+## 필터 옵션 요약
+
+| 옵션 | 설명 |
+|------|------|
+| `-q` / `--query` | 검색어 |
+| `--min-subs` / `--max-subs` | 구독자 범위 |
+| `--min-videos` | 최소 영상 수 |
+| `--countries` | `KR,US`처럼 국가 코드 |
+| `--include` / `--exclude` | 제목·소개글 키워드 |
+| `--require-email` | 이메일이 있는 채널만 (기본 on) |
+| `--region` / `--lang` | YouTube 검색 지역·언어 |
+
+## 메일 템플릿 변수
+
+`templates/*.j2`에서 사용 가능:
+
+- `channel_title`, `channel_url`, `subscriber_count`
+- `brand_name`, `pitch`
+- `sender_name`, `sender_email`
+
+## 주의사항
+
+- 채널 소개글에 공개된 비즈니스 문의 메일만 추출합니다. 비공개 연락처는 가져올 수 없습니다.
+- YouTube API 일일 할당량(quota)이 있습니다. 검색·채널 조회마다 비용이 듭니다.
+- 대량 스팸 발송은 금지입니다. 관련 법·플랫폼 정책을 지키고, dry-run으로 내용을 확인한 뒤 소량부터 보내세요.
+- 발송 로그는 `output/send_log.csv`에 쌓입니다.
+
+## 테스트
+
+```bash
+pytest
+```
+
+## 프로젝트 구조
+
+```
+src/contact_creator/
+  cli.py               # search / send / preview-email
+  youtube_client.py    # YouTube Data API
+  filters.py           # 조건 필터
+  email_extractor.py   # 이메일 파싱
+  mailer.py            # SMTP + CSV I/O
+  config.py            # .env 설정
+templates/             # 메일 제목/본문 템플릿
+```

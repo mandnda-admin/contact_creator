@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    youtube_api_key: str = Field(default="", alias="YOUTUBE_API_KEY")
+    smtp_host: str = Field(default="smtp.gmail.com", alias="SMTP_HOST")
+    smtp_port: int = Field(default=587, alias="SMTP_PORT")
+    smtp_user: str = Field(default="", alias="SMTP_USER")
+    smtp_password: str = Field(default="", alias="SMTP_PASSWORD")
+    smtp_from: str = Field(default="", alias="SMTP_FROM")
+    smtp_from_name: str = Field(default="Contact Creator", alias="SMTP_FROM_NAME")
+    dry_run: bool = Field(default=True, alias="DRY_RUN")
+
+    def require_youtube_key(self) -> str:
+        if not self.youtube_api_key:
+            raise ValueError(
+                "YOUTUBE_API_KEY가 없습니다. .env 파일을 만들거나 환경변수를 설정하세요."
+            )
+        return self.youtube_api_key
+
+    def require_smtp(self) -> None:
+        missing = [
+            name
+            for name, value in {
+                "SMTP_USER": self.smtp_user,
+                "SMTP_PASSWORD": self.smtp_password,
+                "SMTP_FROM": self.smtp_from or self.smtp_user,
+            }.items()
+            if not value
+        ]
+        if missing:
+            raise ValueError(
+                "SMTP 설정이 부족합니다: " + ", ".join(missing)
+            )
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
