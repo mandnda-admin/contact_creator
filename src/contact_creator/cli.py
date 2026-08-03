@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -21,6 +22,7 @@ from contact_creator.mailer import (
     write_content_matches_csv,
 )
 from contact_creator.models import ChannelContentMatch, ContentSearchFilters, SearchFilters
+from contact_creator.naming import default_content_output_paths
 from contact_creator.youtube_client import YouTubeClient
 
 app = typer.Typer(
@@ -211,16 +213,16 @@ def search_content(
     language: Optional[str] = typer.Option(
         None, "--lang", help="관련성 언어 코드 (예: ko)"
     ),
-    output: Path = typer.Option(
-        Path("output/content_matches.csv"),
+    output: Optional[Path] = typer.Option(
+        None,
         "--output",
         "-o",
-        help="채널+영상 매칭 결과 CSV",
+        help="채널+영상 매칭 결과 CSV (미지정 시 timestamp_키워드_days_months_content.csv)",
     ),
-    channels_output: Path = typer.Option(
-        Path("output/channels.csv"),
+    channels_output: Optional[Path] = typer.Option(
+        None,
         "--channels-output",
-        help="메일 발송용 채널 CSV (기존 send 명령과 호환)",
+        help="메일 발송용 채널 CSV (미지정 시 timestamp_키워드_days_months_channels.csv)",
     ),
 ) -> None:
     """최근 기간 영상 키워드·조회수 조건으로 유튜버와 콘텐츠를 찾습니다.
@@ -229,6 +231,8 @@ def search_content(
     --days 가 있으면 --months 보다 우선합니다.
     --source popular 는 지역 인기(mostPopular) 차트에서 후보를 가져옵니다.
     """
+    started_at = datetime.now()
+
     if days is not None and days < 1:
         console.print("[red]--days 는 1 이상이어야 합니다.[/red]")
         raise typer.Exit(code=1)
@@ -258,6 +262,15 @@ def search_content(
     if not content_keywords:
         console.print("[red]키워드를 입력하세요.[/red]")
         raise typer.Exit(code=1)
+
+    auto_content, auto_channels = default_content_output_paths(
+        keyword=" ".join(content_keywords),
+        days=days,
+        months=months,
+        started_at=started_at,
+    )
+    output_path = output or auto_content
+    channels_output_path = channels_output or auto_channels
 
     filters = ContentSearchFilters(
         query=query or " ".join(content_keywords),
@@ -291,14 +304,15 @@ def search_content(
     raw = client.search_content(filters)
     matched = apply_content_filters(raw, filters)[:max_results]
 
-    write_content_matches_csv(output, matched)
-    write_channels_from_content_csv(channels_output, matched)
+    write_content_matches_csv(output_path, matched)
+    write_channels_from_content_csv(channels_output_path, matched)
     _print_content_matches(matched)
 
     video_count = sum(len(item.videos) for item in matched)
     console.print(
-        f"[green]저장 완료:[/green] {output} (채널 {len(matched)}개 / 영상 {video_count}개), "
-        f"메일용 채널 CSV: {channels_output}"
+        f"[green]저장 완료:[/green] {output_path} "
+        f"(채널 {len(matched)}개 / 영상 {video_count}개), "
+        f"메일용 채널 CSV: {channels_output_path}"
     )
 
 

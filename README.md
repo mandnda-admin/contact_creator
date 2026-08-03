@@ -60,16 +60,16 @@ contact-creator search-content \
   --min-subs 5000 \
   --countries KR \
   --region KR \
-  --lang ko \
-  -o output/content_matches.csv \
-  --channels-output output/channels.csv
+  --lang ko
 ```
 
 - `--days`가 있으면 `--months`보다 우선합니다.
 - `--source popular`: 키워드 검색 대신 지역 **인기(mostPopular)** 차트에서 후보를 가져온 뒤, 키워드·기간·조회수로 필터합니다. YouTube 앱의 ‘인기 급상승’과 동일하진 않습니다.
+- 기본 저장 파일명: `output/{timestamp}_{키워드}_days{N|NA}_months{N}_content.csv`  
+  예: `output/20260803_130615_스파이더맨_days3_months3_content.csv`  
+  채널용: 같은 stem + `_channels.csv`
+- `-o` / `--channels-output`으로 경로를 직접 지정하면 그 경로를 사용합니다.
 - 콘솔: 채널별로 매칭 영상 제목·조회수·게시일·**영상 링크** 출력
-- `content_matches.csv`: 채널 + 영상 상세 (링크 포함)
-- `channels.csv`: 기존 `send` 명령과 호환되는 채널 목록
 
 여러 키워드는 콤마로 구분합니다. 기본은 **하나라도 포함**이면 통과, `--all-keywords`면 전부 포함이어야 합니다.
 
