@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from contact_creator.models import ChannelCandidate, SearchFilters
+from contact_creator.models import (
+    ChannelCandidate,
+    ChannelContentMatch,
+    SearchFilters,
+)
 
 
 def _contains_any(text: str, keywords: list[str]) -> bool:
@@ -48,3 +52,14 @@ def apply_filters(
     channels: list[ChannelCandidate], filters: SearchFilters
 ) -> list[ChannelCandidate]:
     return [channel for channel in channels if matches_filters(channel, filters)]
+
+
+def apply_content_filters(
+    matches: list[ChannelContentMatch], filters: SearchFilters
+) -> list[ChannelContentMatch]:
+    """채널 단위 기존 필터를 콘텐츠 검색 결과에 적용한다."""
+    return [
+        match
+        for match in matches
+        if matches_filters(match.channel, filters) and match.videos
+    ]

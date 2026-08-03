@@ -8,7 +8,7 @@ from rich.console import Console
 from rich.table import Table
 
 from contact_creator.config import get_settings
-from contact_creator.filters import apply_filters
+from contact_creator.filters import apply_content_filters, apply_filters
 from contact_creator.mailer import (
     DEFAULT_BODY,
     DEFAULT_SUBJECT,
@@ -17,8 +17,10 @@ from contact_creator.mailer import (
     load_template_file,
     read_channels_csv,
     write_channels_csv,
+    write_channels_from_content_csv,
+    write_content_matches_csv,
 )
-from contact_creator.models import SearchFilters
+from contact_creator.models import ChannelContentMatch, ContentSearchFilters, SearchFilters
 from contact_creator.youtube_client import YouTubeClient
 
 app = typer.Typer(
@@ -50,6 +52,31 @@ def _print_channels(channels: list) -> None:
             channel.channel_url,
         )
     console.print(table)
+
+
+def _print_content_matches(matches: list[ChannelContentMatch]) -> None:
+    for index, match in enumerate(matches, start=1):
+        channel = match.channel
+        console.rule(
+            f"[{index}] {channel.title}  |  구독자 {channel.subscriber_count:,}  |  "
+            f"매칭 영상 {len(match.videos)}개"
+        )
+        console.print(f"채널: {channel.channel_url}")
+        if channel.primary_email():
+            console.print(f"이메일: {channel.primary_email()}")
+        table = Table(show_header=True, header_style="bold")
+        table.add_column("영상 제목")
+        table.add_column("조회수", justify="right")
+        table.add_column("게시일")
+        table.add_column("링크")
+        for video in match.videos:
+            table.add_row(
+                video.title,
+                f"{video.view_count:,}",
+                video.published_at[:10] if video.published_at else "-",
+                video.video_url,
+            )
+        console.print(table)
 
 
 @app.command("search")
@@ -111,6 +138,125 @@ def search(
     console.print(
         f"[green]저장 완료:[/green] {output} "
         f"(검색 {len(raw)}개 → 필터 통과 {len(matched)}개)"
+    )
+
+
+@app.command("search-content")
+def search_content(
+    keyword: str = typer.Option(
+        ...,
+        "--keyword",
+        "-k",
+        help="영상 제목/설명(자세히 보기)에서 찾을 키워드. 콤마로 여러 개 가능",
+    ),
+    months: int = typer.Option(
+        3, "--months", "-m", help="최근 N개월 내 업로드된 영상만"
+    ),
+    min_views: int = typer.Option(
+        10000, "--min-views", help="영상 최소 조회수 M"
+    ),
+    max_videos: int = typer.Option(
+        50, "--max-videos", help="YouTube에서 가져올 후보 영상 최대 수"
+    ),
+    require_all_keywords: bool = typer.Option(
+        False,
+        "--all-keywords/--any-keyword",
+        help="여러 키워드일 때 전부 포함 / 하나라도 포함",
+    ),
+    query: str = typer.Option(
+        "",
+        "--query",
+        "-q",
+        help="(선택) 채널 검색용 보조 쿼리. 비우면 키워드를 사용",
+    ),
+    max_results: int = typer.Option(
+        25, "--max-results", "-n", help="최종 결과에 포함할 최대 채널 수"
+    ),
+    min_subscribers: int = typer.Option(1000, "--min-subs", help="최소 구독자 수"),
+    max_subscribers: Optional[int] = typer.Option(
+        None, "--max-subs", help="최대 구독자 수"
+    ),
+    min_videos: int = typer.Option(0, "--min-videos", help="최소 영상 수"),
+    countries: Optional[str] = typer.Option(
+        None, "--countries", help="국가 코드 콤마 구분 (예: KR,US)"
+    ),
+    include_keywords: Optional[str] = typer.Option(
+        None, "--include", help="채널 소개글/제목 포함 키워드 콤마 구분"
+    ),
+    exclude_keywords: Optional[str] = typer.Option(
+        None, "--exclude", help="채널 소개글/제목 제외 키워드 콤마 구분"
+    ),
+    require_email: bool = typer.Option(
+        True, "--require-email/--allow-no-email", help="이메일이 있는 채널만"
+    ),
+    region_code: Optional[str] = typer.Option(
+        None, "--region", help="검색 지역 코드 (예: KR)"
+    ),
+    language: Optional[str] = typer.Option(
+        None, "--lang", help="관련성 언어 코드 (예: ko)"
+    ),
+    output: Path = typer.Option(
+        Path("output/content_matches.csv"),
+        "--output",
+        "-o",
+        help="채널+영상 매칭 결과 CSV",
+    ),
+    channels_output: Path = typer.Option(
+        Path("output/channels.csv"),
+        "--channels-output",
+        help="메일 발송용 채널 CSV (기존 send 명령과 호환)",
+    ),
+) -> None:
+    """최근 N개월 영상 키워드·조회수 조건으로 유튜버와 콘텐츠를 찾습니다.
+
+    기존 채널 필터(구독자/국가/이메일 등)는 그대로 적용됩니다.
+    """
+    if months < 1:
+        console.print("[red]--months 는 1 이상이어야 합니다.[/red]")
+        raise typer.Exit(code=1)
+
+    settings = get_settings()
+    api_key = settings.require_youtube_key()
+    content_keywords = _parse_csv_list(keyword)
+    if not content_keywords:
+        console.print("[red]키워드를 입력하세요.[/red]")
+        raise typer.Exit(code=1)
+
+    filters = ContentSearchFilters(
+        query=query or " ".join(content_keywords),
+        max_results=max_results,
+        min_subscribers=min_subscribers,
+        max_subscribers=max_subscribers,
+        min_videos=min_videos,
+        countries=_parse_csv_list(countries),
+        include_keywords=_parse_csv_list(include_keywords),
+        exclude_keywords=_parse_csv_list(exclude_keywords),
+        require_email=require_email,
+        region_code=region_code,
+        relevance_language=language,
+        content_keywords=content_keywords,
+        months=months,
+        min_video_views=min_views,
+        max_videos=max_videos,
+        require_all_keywords=require_all_keywords,
+    )
+
+    console.print(
+        f"[cyan]콘텐츠 검색 중...[/cyan] "
+        f"keywords={content_keywords!r}, months={months}, min_views={min_views:,}"
+    )
+    client = YouTubeClient(api_key)
+    raw = client.search_content(filters)
+    matched = apply_content_filters(raw, filters)[:max_results]
+
+    write_content_matches_csv(output, matched)
+    write_channels_from_content_csv(channels_output, matched)
+    _print_content_matches(matched)
+
+    video_count = sum(len(item.videos) for item in matched)
+    console.print(
+        f"[green]저장 완료:[/green] {output} (채널 {len(matched)}개 / 영상 {video_count}개), "
+        f"메일용 채널 CSV: {channels_output}"
     )
 
 

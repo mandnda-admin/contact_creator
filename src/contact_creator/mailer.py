@@ -10,7 +10,7 @@ from pathlib import Path
 from jinja2 import Template
 
 from contact_creator.config import Settings
-from contact_creator.models import ChannelCandidate
+from contact_creator.models import ChannelCandidate, ChannelContentMatch
 
 
 DEFAULT_SUBJECT = "협업 제안: {{ brand_name }} × {{ channel_title }}"
@@ -206,6 +206,58 @@ def read_channels_csv(path: Path) -> list[ChannelCandidate]:
                 )
             )
     return channels
+
+
+def write_content_matches_csv(
+    path: Path, matches: list[ChannelContentMatch]
+) -> None:
+    """채널 + 매칭 영상을 한 행씩 CSV로 저장한다."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                "channel_id",
+                "channel_title",
+                "channel_url",
+                "country",
+                "subscriber_count",
+                "emails",
+                "video_id",
+                "video_title",
+                "video_url",
+                "published_at",
+                "video_view_count",
+                "video_description",
+            ],
+        )
+        writer.writeheader()
+        for match in matches:
+            channel = match.channel
+            for video in match.videos:
+                writer.writerow(
+                    {
+                        "channel_id": channel.channel_id,
+                        "channel_title": channel.title,
+                        "channel_url": channel.channel_url,
+                        "country": channel.country or "",
+                        "subscriber_count": channel.subscriber_count,
+                        "emails": ";".join(channel.emails),
+                        "video_id": video.video_id,
+                        "video_title": video.title,
+                        "video_url": video.video_url,
+                        "published_at": video.published_at,
+                        "video_view_count": video.view_count,
+                        "video_description": video.description.replace("\n", " "),
+                    }
+                )
+
+
+def write_channels_from_content_csv(
+    path: Path, matches: list[ChannelContentMatch]
+) -> None:
+    """콘텐츠 검색 결과에서 채널만 뽑아 메일 발송용 CSV로 저장한다."""
+    write_channels_csv(path, [match.channel for match in matches])
 
 
 def append_send_log(path: Path, results: list[SendResult]) -> None:

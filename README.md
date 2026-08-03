@@ -5,9 +5,10 @@ YouTube에서 채널을 검색하고, 구독자 수·국가·키워드 등 조�
 ## 기능
 
 1. **검색** — YouTube Data API로 채널 검색
-2. **필터** — 구독자 수, 영상 수, 국가, 포함/제외 키워드, 이메일 유무
-3. **이메일 추출** — 채널 설명/브랜딩 텍스트에서 주소 파싱
-4. **발송** — Jinja 템플릿으로 개인화된 메일 작성 (기본값: dry-run)
+2. **콘텐츠 키워드 검색** — 최근 N개월·조회수 M 이상·제목/설명 키워드 매칭 영상과 유튜버
+3. **필터** — 구독자 수, 영상 수, 국가, 포함/제외 키워드, 이메일 유무
+4. **이메일 추출** — 채널 설명/브랜딩 텍스트에서 주소 파싱
+5. **발송** — Jinja 템플릿으로 개인화된 메일 작성 (기본값: dry-run)
 
 ## 준비물
 
@@ -43,6 +44,31 @@ contact-creator search \
 ```
 
 결과 CSV에는 채널명, URL, 구독자, 추출된 이메일이 저장됩니다.
+
+### 1-b) 콘텐츠 키워드 검색 (최근 N개월 · 조회수 M 이상)
+
+영상 제목/설명(자세히 보기)에 키워드가 있고, 최근 N개월 내 업로드 · 조회수 M 이상인
+콘텐츠와 그 유튜버를 함께 찾습니다. **기존 채널 필터는 그대로 적용**됩니다.
+
+```bash
+contact-creator search-content \
+  -k "에어프라이어" \
+  --months 3 \
+  --min-views 10000 \
+  --max-videos 50 \
+  --min-subs 5000 \
+  --countries KR \
+  --region KR \
+  --lang ko \
+  -o output/content_matches.csv \
+  --channels-output output/channels.csv
+```
+
+- 콘솔: 채널별로 매칭 영상 제목·조회수·게시일·**영상 링크** 출력
+- `content_matches.csv`: 채널 + 영상 상세 (링크 포함)
+- `channels.csv`: 기존 `send` 명령과 호환되는 채널 목록
+
+여러 키워드는 콤마로 구분합니다. 기본은 **하나라도 포함**이면 통과, `--all-keywords`면 전부 포함이어야 합니다.
 
 ### 2) 메일 미리보기
 
@@ -81,11 +107,15 @@ contact-creator send \
 
 | 옵션 | 설명 |
 |------|------|
-| `-q` / `--query` | 검색어 |
+| `-q` / `--query` | 채널 검색어 (`search`) |
+| `-k` / `--keyword` | 영상 제목·설명 키워드 (`search-content`) |
+| `--months` | 최근 N개월 업로드만 (`search-content`) |
+| `--min-views` | 영상 최소 조회수 M (`search-content`) |
+| `--max-videos` | 후보 영상 최대 수집 수 |
 | `--min-subs` / `--max-subs` | 구독자 범위 |
 | `--min-videos` | 최소 영상 수 |
 | `--countries` | `KR,US`처럼 국가 코드 |
-| `--include` / `--exclude` | 제목·소개글 키워드 |
+| `--include` / `--exclude` | 채널 제목·소개글 키워드 |
 | `--require-email` | 이메일이 있는 채널만 (기본 on) |
 | `--region` / `--lang` | YouTube 검색 지역·언어 |
 
@@ -114,9 +144,9 @@ pytest
 
 ```
 src/contact_creator/
-  cli.py               # search / send / preview-email
-  youtube_client.py    # YouTube Data API
-  filters.py           # 조건 필터
+  cli.py               # search / search-content / send / preview-email
+  youtube_client.py    # YouTube Data API (채널·영상)
+  filters.py           # 채널·콘텐츠 조건 필터
   email_extractor.py   # 이메일 파싱
   mailer.py            # SMTP + CSV I/O
   config.py            # .env 설정
