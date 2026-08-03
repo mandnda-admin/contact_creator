@@ -6,8 +6,11 @@ from typing import Optional
 
 import typer
 from rich.console import Console
+from rich.markup import escape as rich_escape
+from rich.panel import Panel
 from rich.table import Table
 
+from contact_creator.accounts import load_accounts
 from contact_creator.config import get_settings
 from contact_creator.filters import apply_content_filters, apply_filters
 from contact_creator.mailer import (
@@ -24,12 +27,23 @@ from contact_creator.mailer import (
 )
 from contact_creator.models import ChannelContentMatch, ContentSearchFilters, SearchFilters
 from contact_creator.naming import default_content_output_paths
+from contact_creator.review import (
+    GeminiMailReviewer,
+    format_review_for_console,
+    format_review_html,
+)
 from contact_creator.summarizer import (
     DEFAULT_SUMMARY_PROMPT,
     GeminiSummarizer,
     VideoSummaryRequest,
 )
+from contact_creator.template_catalog import (
+    load_catalog,
+    parse_vars,
+    render_template,
+)
 from contact_creator.youtube_client import YouTubeClient
+
 
 app = typer.Typer(
     add_completion=False,
@@ -455,6 +469,216 @@ def summarize(
             encoding="utf-8",
         )
         console.print(f"[green]저장:[/green] {output}")
+
+
+@app.command("list-templates")
+def list_templates(
+    catalog: Path = typer.Option(
+        Path("templates/catalog.yaml"), "--catalog", help="템플릿 카탈로그 경로"
+    ),
+) -> None:
+    """제목/본문 메일 템플릿 목록을 보여줍니다."""
+    loaded = load_catalog(catalog)
+    subject_table = Table(title="제목 템플릿")
+    subject_table.add_column("ID")
+    subject_table.add_column("이름")
+    subject_table.add_column("공란")
+    for item in loaded.subjects:
+        subject_table.add_row(item.id, item.name, ", ".join(item.blanks) or "-")
+    body_table = Table(title="본문 템플릿")
+    body_table.add_column("ID")
+    body_table.add_column("이름")
+    body_table.add_column("공란")
+    for item in loaded.bodies:
+        body_table.add_row(item.id, item.name, ", ".join(item.blanks) or "-")
+    console.print(subject_table)
+    console.print(body_table)
+
+
+@app.command("list-accounts")
+def list_accounts(
+    accounts_file: Path = typer.Option(
+        Path("accounts.yaml"), "--accounts", help="SMTP 계정 YAML"
+    ),
+) -> None:
+    """저장된 발송 메일 계정 목록을 보여줍니다."""
+    book = load_accounts(accounts_file)
+    table = Table(title=f"메일 계정 — {accounts_file}")
+    table.add_column("ID")
+    table.add_column("라벨")
+    table.add_column("From")
+    table.add_column("SMTP")
+    for account in book.accounts:
+        table.add_row(
+            account.id,
+            account.label or "-",
+            f"{account.from_name} <{account.from_email}>",
+            f"{account.smtp_host}:{account.smtp_port}",
+        )
+    console.print(table)
+
+
+@app.command("compose")
+def compose(
+    input_csv: Path = typer.Option(
+        ..., "--input", "-i", help="채널 CSV (search / search-content channels)"
+    ),
+    index: int = typer.Option(0, "--index", help="대상 채널 인덱스"),
+    subject_id: str = typer.Option(
+        ..., "--subject", help="제목 템플릿 ID (list-templates 참고)"
+    ),
+    body_id: str = typer.Option(
+        ..., "--body", help="본문 템플릿 ID (list-templates 참고)"
+    ),
+    var: Optional[list[str]] = typer.Option(
+        None, "--var", help="공란 값 key=value (여러 번 지정 가능)"
+    ),
+    catalog: Path = typer.Option(Path("templates/catalog.yaml"), "--catalog"),
+    accounts_file: Path = typer.Option(Path("accounts.yaml"), "--accounts"),
+    account_id: Optional[str] = typer.Option(
+        None, "--account", help="발송 계정 ID (list-accounts 참고)"
+    ),
+    review: bool = typer.Option(
+        True, "--review/--no-review", help="Gemini로 문법/문맥 검수"
+    ),
+    apply_review: bool = typer.Option(
+        True,
+        "--apply-review/--keep-original",
+        help="검수 결과를 최종본에 반영 / 원문 유지",
+    ),
+    dry_run: Optional[bool] = typer.Option(
+        None, "--dry-run/--real", help="미리보기만 / 실제 발송"
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="확인 없이 발송"),
+    preview_html: Optional[Path] = typer.Option(
+        None, "--preview-html", help="검수 하이라이트 HTML 저장 경로"
+    ),
+    save_draft: Optional[Path] = typer.Option(
+        None, "--save-draft", help="최종 제목/본문 텍스트 저장"
+    ),
+    log_file: Path = typer.Option(Path("output/send_log.csv"), "--log"),
+) -> None:
+    """템플릿 선택 → 공란 채우기 → (LLM 검수) → 계정 선택 발송."""
+    settings = get_settings()
+    channels = read_channels_csv(input_csv)
+    if not channels:
+        console.print("[yellow]CSV가 비어 있습니다.[/yellow]")
+        raise typer.Exit(code=1)
+    if index < 0 or index >= len(channels):
+        console.print(f"[red]index 범위 오류: 0~{len(channels) - 1}[/red]")
+        raise typer.Exit(code=1)
+
+    channel = channels[index]
+    if not channel.primary_email():
+        console.print("[red]이 채널에는 이메일이 없습니다.[/red]")
+        raise typer.Exit(code=1)
+
+    loaded = load_catalog(catalog)
+    subject_spec = loaded.get_subject(subject_id)
+    body_spec = loaded.get_body(body_id)
+    user_vars = parse_vars(var)
+
+    context: dict[str, object] = {
+        "channel_title": channel.title,
+        "channel_url": channel.channel_url,
+        "subscriber_count": channel.subscriber_count,
+        "sender_name": settings.smtp_from_name,
+        "sender_email": settings.smtp_from or settings.smtp_user,
+        "brand_name": "",
+        "pitch": "",
+        "product_name": "",
+        "offer": "",
+        "deadline": "",
+    }
+    context.update(user_vars)
+
+    # 계정 정보가 있으면 sender 기본값을 계정으로 맞춤
+    account = None
+    if account_id:
+        account = load_accounts(accounts_file).get(account_id)
+        context.setdefault("sender_name", account.from_name)
+        context["sender_name"] = user_vars.get("sender_name", account.from_name)
+        context["sender_email"] = user_vars.get("sender_email", account.from_email)
+
+    try:
+        subject = render_template(loaded.read_text(subject_spec), context)
+        body = render_template(loaded.read_text(body_spec), context)
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[red]템플릿 렌더 실패:[/red] {exc}")
+        console.print(
+            "필요한 공란을 --var key=value 로 채워 주세요. "
+            f"제목 blanks={subject_spec.blanks}, 본문 blanks={body_spec.blanks}"
+        )
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        Panel(
+            f"To: {channel.primary_email()}\n"
+            f"Channel: {rich_escape(channel.title)}\n"
+            f"Subject template: {subject_id}\n"
+            f"Body template: {body_id}",
+            title="초안 대상",
+        )
+    )
+    console.rule("렌더된 초안")
+    console.print(f"[bold]Subject:[/bold] {subject}")
+    console.print(body)
+
+    final_subject = subject
+    final_body = body
+
+    if review:
+        api_key = settings.require_gemini_key()
+        console.print(f"[cyan]Gemini 검수 중...[/cyan] model={settings.gemini_model}")
+        reviewer = GeminiMailReviewer(api_key, model=settings.gemini_model)
+        result = reviewer.review(subject, body)
+        console.rule("검수 결과 (빨간=삭제, 초록=추가)")
+        console.print(format_review_for_console(result), markup=True)
+        if preview_html is None:
+            preview_html = Path("output/mail_review_preview.html")
+        preview_html.parent.mkdir(parents=True, exist_ok=True)
+        preview_html.write_text(format_review_html(result), encoding="utf-8")
+        console.print(f"[green]HTML 미리보기:[/green] {preview_html}")
+        if apply_review:
+            final_subject = result.revised_subject
+            final_body = result.revised_body
+
+    if save_draft is not None:
+        save_draft.parent.mkdir(parents=True, exist_ok=True)
+        save_draft.write_text(
+            f"Subject: {final_subject}\n\n{final_body}\n",
+            encoding="utf-8",
+        )
+        console.print(f"[green]초안 저장:[/green] {save_draft}")
+
+    use_dry_run = settings.dry_run if dry_run is None else dry_run
+    mode = "DRY-RUN" if use_dry_run else "REAL SEND"
+    console.print(f"[bold]발송 모드:[/bold] {mode}")
+    if account:
+        console.print(
+            f"[bold]계정:[/bold] {account.id} — {account.from_name} <{account.from_email}>"
+        )
+    elif not use_dry_run:
+        console.print("[yellow].env 기본 SMTP 계정으로 발송합니다.[/yellow]")
+
+    if not use_dry_run and not yes:
+        if not typer.confirm("이 내용으로 발송할까요?"):
+            console.print("취소되었습니다.")
+            raise typer.Exit(code=0)
+
+    mailer = Mailer(settings)
+    send_result = mailer.send_one(
+        channel,
+        subject=final_subject,
+        body=final_body,
+        dry_run=use_dry_run,
+        account=account,
+    )
+    append_send_log(log_file, [send_result])
+    console.print(
+        f"[green]완료[/green] status={send_result.status} "
+        f"to={send_result.email} detail={send_result.detail}"
+    )
 
 
 @app.command("send")

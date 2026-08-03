@@ -1,0 +1,20 @@
+# 발송에 사용할 SMTP 계정 목록
+# 비밀번호는 환경변수명을 password_env 에 적거나, password 에 직접 넣을 수 있습니다.
+accounts:
+  - id: main
+    label: 기본 계정
+    from_name: Your Name / Brand
+    from_email: you@example.com
+    smtp_host: smtp.gmail.com
+    smtp_port: 587
+    smtp_user: you@example.com
+    password_env: SMTP_PASSWORD_MAIN
+
+  - id: marketing
+    label: 마케팅 계정
+    from_name: Marketing Team
+    from_email: marketing@example.com
+    smtp_host: smtp.gmail.com
+    smtp_port: 587
+    smtp_user: marketing@example.com
+    password_env: SMTP_PASSWORD_MARKETING

@@ -1,0 +1,27 @@
+subjects:
+  - id: collab_simple
+    name: 기본 협업 제안
+    file: subjects/collab_simple.txt.j2
+    blanks: [brand_name]
+  - id: product_review
+    name: 제품 리뷰/체험 제안
+    file: subjects/product_review.txt.j2
+    blanks: [brand_name, product_name]
+  - id: soft_intro
+    name: 가벼운 인사/소개
+    file: subjects/soft_intro.txt.j2
+    blanks: [brand_name]
+
+bodies:
+  - id: collab_intro
+    name: 기본 협업 소개
+    file: bodies/collab_intro.txt.j2
+    blanks: [brand_name, pitch, sender_name, sender_email]
+  - id: product_pitch
+    name: 제품 협찬 제안
+    file: bodies/product_pitch.txt.j2
+    blanks: [brand_name, product_name, pitch, offer, deadline, sender_name, sender_email]
+  - id: soft_ask
+    name: 소프트 톤 문의
+    file: bodies/soft_ask.txt.j2
+    blanks: [brand_name, pitch, sender_name, sender_email]

@@ -9,8 +9,10 @@ from pathlib import Path
 
 from jinja2 import Template
 
+from contact_creator.accounts import SmtpAccount
 from contact_creator.config import Settings
 from contact_creator.models import ChannelCandidate, ChannelContentMatch
+
 
 
 DEFAULT_SUBJECT = "협업 제안: {{ brand_name }} × {{ channel_title }}"
@@ -73,6 +75,7 @@ class Mailer:
         subject: str,
         body: str,
         dry_run: bool | None = None,
+        account: SmtpAccount | None = None,
     ) -> SendResult:
         email = channel.primary_email()
         if not email:
@@ -85,30 +88,46 @@ class Mailer:
 
         use_dry_run = self.settings.dry_run if dry_run is None else dry_run
         if use_dry_run:
+            account_label = account.id if account else "default"
             return SendResult(
                 channel_id=channel.channel_id,
                 email=email,
                 status="dry_run",
-                detail=f"제목: {subject}",
+                detail=f"account={account_label}; 제목: {subject}",
             )
 
-        self.settings.require_smtp()
+        if account is not None:
+            password = account.resolve_password()
+            host = account.smtp_host
+            port = account.smtp_port
+            user = account.smtp_user
+            from_name = account.from_name
+            from_addr = account.from_email
+        else:
+            self.settings.require_smtp()
+            password = self.settings.smtp_password
+            host = self.settings.smtp_host
+            port = self.settings.smtp_port
+            user = self.settings.smtp_user
+            from_name = self.settings.smtp_from_name
+            from_addr = self.settings.smtp_from or self.settings.smtp_user
+
         message = EmailMessage()
-        from_addr = self.settings.smtp_from or self.settings.smtp_user
-        message["From"] = f"{self.settings.smtp_from_name} <{from_addr}>"
+        message["From"] = f"{from_name} <{from_addr}>"
         message["To"] = email
         message["Subject"] = subject
         message.set_content(body)
 
-        with smtplib.SMTP(self.settings.smtp_host, self.settings.smtp_port) as smtp:
+        with smtplib.SMTP(host, port) as smtp:
             smtp.starttls()
-            smtp.login(self.settings.smtp_user, self.settings.smtp_password)
+            smtp.login(user, password)
             smtp.send_message(message)
 
         return SendResult(
             channel_id=channel.channel_id,
             email=email,
             status="sent",
+            detail=f"account={account.id if account else 'default'}",
         )
 
     def send_many(

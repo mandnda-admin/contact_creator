@@ -97,6 +97,39 @@ contact-creator summarize -u "https://www.youtube.com/watch?v=VIDEO_ID"
 - 기본은 영상 URI 분석, 실패 시 제목/설명 메타데이터로 폴백
 - `--metadata-only`면 메타데이터만 사용
 
+### 1-d) 메일 작성 (템플릿 → 검수 → 계정 발송)
+
+1. 제목 템플릿 N개 / 본문 템플릿 M개 중 선택  
+2. 공란(`--var`)을 채우거나 수정  
+3. Gemini가 문법·문맥 검수 후 **수정 구간을 색으로 표시**  
+4. 저장된 발송 계정 중 하나를 골라 발송
+
+```bash
+cp accounts.example.yaml accounts.yaml
+# accounts.yaml / 비밀번호 환경변수 설정
+
+contact-creator list-templates
+contact-creator list-accounts
+
+contact-creator compose \
+  -i output/channels.csv \
+  --index 0 \
+  --subject product_review \
+  --body product_pitch \
+  --var brand_name=든다 \
+  --var product_name="액션합금 제이데커" \
+  --var pitch="제품 체험 및 리뷰 협업을 제안드립니다." \
+  --var offer="제품 제공 + 가이드 문구" \
+  --var deadline="8월 10일" \
+  --account main \
+  --review \
+  --dry-run
+```
+
+- 검수 하이라이트 HTML: `output/mail_review_preview.html` (삭제=빨강, 추가=초록)
+- `--keep-original`이면 검수 표시만 하고 원문 발송
+- `--real --yes`로 실제 발송
+
 ### 2) 메일 미리보기
 
 ```bash
@@ -174,13 +207,18 @@ pytest
 
 ```
 src/contact_creator/
-  cli.py               # search / search-content / list-content / summarize / send ...
+  cli.py               # search / search-content / list-content / summarize / compose ...
   youtube_client.py    # YouTube Data API (채널·영상)
   summarizer.py        # Gemini 영상 요약
+  template_catalog.py  # 메일 제목/본문 템플릿
+  accounts.py          # 다중 SMTP 계정
+  review.py            # Gemini 메일 검수
+  diff_utils.py        # 수정 구간 하이라이트
   filters.py           # 채널·콘텐츠 조건 필터
   email_extractor.py   # 이메일 파싱
   mailer.py            # SMTP + CSV I/O
   naming.py            # 검색 결과 파일명
   config.py            # .env 설정
-templates/             # 메일 제목/본문 템플릿
+templates/             # 메일 제목/본문 템플릿 + catalog.yaml
+accounts.example.yaml  # 발송 계정 예시
 ```
