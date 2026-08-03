@@ -56,6 +56,9 @@ class ContentSearchFilters(SearchFilters):
 
     content_keywords: list[str] = Field(default_factory=list)
     months: int = 3
+    days: int | None = None  # 설정 시 months보다 우선
     min_video_views: int = 0
     max_videos: int = 50
     require_all_keywords: bool = False
+    order: str = "viewCount"  # date | rating | relevance | title | viewCount | videoCount
+    source: str = "search"  # search | popular

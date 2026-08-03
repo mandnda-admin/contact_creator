@@ -45,17 +45,18 @@ contact-creator search \
 
 결과 CSV에는 채널명, URL, 구독자, 추출된 이메일이 저장됩니다.
 
-### 1-b) 콘텐츠 키워드 검색 (최근 N개월 · 조회수 M 이상)
+### 1-b) 콘텐츠 키워드 검색 (최근 N개월/N일 · 조회수 M 이상)
 
-영상 제목/설명(자세히 보기)에 키워드가 있고, 최근 N개월 내 업로드 · 조회수 M 이상인
+영상 제목/설명(자세히 보기)에 키워드가 있고, 최근 N개월(또는 N일) 내 업로드 · 조회수 M 이상인
 콘텐츠와 그 유튜버를 함께 찾습니다. **기존 채널 필터는 그대로 적용**됩니다.
 
 ```bash
 contact-creator search-content \
   -k "에어프라이어" \
-  --months 3 \
+  --days 14 \
   --min-views 10000 \
   --max-videos 50 \
+  --order viewCount \
   --min-subs 5000 \
   --countries KR \
   --region KR \
@@ -64,6 +65,8 @@ contact-creator search-content \
   --channels-output output/channels.csv
 ```
 
+- `--days`가 있으면 `--months`보다 우선합니다.
+- `--source popular`: 키워드 검색 대신 지역 **인기(mostPopular)** 차트에서 후보를 가져온 뒤, 키워드·기간·조회수로 필터합니다. YouTube 앱의 ‘인기 급상승’과 동일하진 않습니다.
 - 콘솔: 채널별로 매칭 영상 제목·조회수·게시일·**영상 링크** 출력
 - `content_matches.csv`: 채널 + 영상 상세 (링크 포함)
 - `channels.csv`: 기존 `send` 명령과 호환되는 채널 목록
@@ -110,7 +113,10 @@ contact-creator send \
 | `-q` / `--query` | 채널 검색어 (`search`) |
 | `-k` / `--keyword` | 영상 제목·설명 키워드 (`search-content`) |
 | `--months` | 최근 N개월 업로드만 (`search-content`) |
+| `--days` | 최근 N일 업로드만 (`--months`보다 우선) |
 | `--min-views` | 영상 최소 조회수 M (`search-content`) |
+| `--order` | 검색 정렬 (`date`, `viewCount` 등) |
+| `--source` | `search`(기본) 또는 `popular`(지역 인기 차트) |
 | `--max-videos` | 후보 영상 최대 수집 수 |
 | `--min-subs` / `--max-subs` | 구독자 범위 |
 | `--min-videos` | 최소 영상 수 |

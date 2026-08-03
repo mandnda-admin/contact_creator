@@ -20,6 +20,11 @@ def test_published_after_iso_roughly_n_months():
     assert published_after_iso(3, now=now) == "2026-05-05T12:00:00Z"
 
 
+def test_published_after_iso_days_overrides_months():
+    now = datetime(2026, 8, 3, 12, 0, 0, tzinfo=timezone.utc)
+    assert published_after_iso(3, days=7, now=now) == "2026-07-27T12:00:00Z"
+
+
 def test_text_has_keywords_any_and_all():
     text = "에어프라이어 레시피 후기"
     assert text_has_keywords(text, ["에어프라이어", "없는단어"], require_all=False)
@@ -53,7 +58,10 @@ def test_apply_content_filters_keeps_channel_rules():
     )
     matches = [
         ChannelContentMatch(channel=channel_ok, videos=[video]),
-        ChannelContentMatch(channel=channel_no_email, videos=[video.model_copy(update={"channel_id": "c2"})]),
+        ChannelContentMatch(
+            channel=channel_no_email,
+            videos=[video.model_copy(update={"channel_id": "c2"})],
+        ),
     ]
     filters = ContentSearchFilters(
         query="에어프라이어",
@@ -100,7 +108,7 @@ def test_search_content_groups_and_filters_videos():
                 channel_id="c2",
                 channel_title="채널B",
                 published_at="2026-06-01T00:00:00Z",
-                view_count=500,  # below min views
+                view_count=500,
                 video_url="https://www.youtube.com/watch?v=v3",
             ),
         ]
@@ -130,3 +138,95 @@ def test_search_content_groups_and_filters_videos():
     assert results[0].channel.channel_id == "c1"
     assert [video.video_id for video in results[0].videos] == ["v1"]
     assert results[0].videos[0].video_url.endswith("v1")
+
+
+def test_search_content_uses_popular_source():
+    client = YouTubeClient.__new__(YouTubeClient)
+    client._youtube = MagicMock()
+    client._popular_video_ids = MagicMock(return_value=["v1"])  # type: ignore[method-assign]
+    client._search_video_ids = MagicMock(return_value=["should-not-call"])  # type: ignore[method-assign]
+    client.get_videos = MagicMock(  # type: ignore[method-assign]
+        return_value=[
+            VideoMatch(
+                video_id="v1",
+                title="인기 에어프라이어",
+                description="설명",
+                channel_id="c1",
+                published_at="2026-08-01T00:00:00Z",
+                view_count=99999,
+                video_url="https://www.youtube.com/watch?v=v1",
+            )
+        ]
+    )
+    client.get_channels = MagicMock(  # type: ignore[method-assign]
+        return_value=[
+            ChannelCandidate(
+                channel_id="c1",
+                title="채널A",
+                subscriber_count=10000,
+                emails=["a@x.com"],
+                channel_url="https://youtube.com/c1",
+            )
+        ]
+    )
+    filters = ContentSearchFilters(
+        query="에어프라이어",
+        content_keywords=["에어프라이어"],
+        days=14,
+        source="popular",
+        min_video_views=1000,
+        require_email=False,
+    )
+    results = YouTubeClient.search_content(client, filters)
+    client._popular_video_ids.assert_called_once()
+    client._search_video_ids.assert_not_called()
+    assert results[0].videos[0].video_id == "v1"
+
+
+def test_days_filter_excludes_older_videos():
+    client = YouTubeClient.__new__(YouTubeClient)
+    client._youtube = MagicMock()
+    client._search_video_ids = MagicMock(return_value=["old", "new"])  # type: ignore[method-assign]
+    client.get_videos = MagicMock(  # type: ignore[method-assign]
+        return_value=[
+            VideoMatch(
+                video_id="old",
+                title="에어프라이어 예전",
+                description="",
+                channel_id="c1",
+                published_at="2026-01-01T00:00:00Z",
+                view_count=50000,
+                video_url="https://www.youtube.com/watch?v=old",
+            ),
+            VideoMatch(
+                video_id="new",
+                title="에어프라이어 최근",
+                description="",
+                channel_id="c1",
+                published_at="2026-08-01T00:00:00Z",
+                view_count=50000,
+                video_url="https://www.youtube.com/watch?v=new",
+            ),
+        ]
+    )
+    client.get_channels = MagicMock(  # type: ignore[method-assign]
+        return_value=[
+            ChannelCandidate(
+                channel_id="c1",
+                title="채널A",
+                subscriber_count=10000,
+                emails=["a@x.com"],
+                channel_url="https://youtube.com/c1",
+            )
+        ]
+    )
+    filters = ContentSearchFilters(
+        query="에어프라이어",
+        content_keywords=["에어프라이어"],
+        days=7,
+        min_video_views=1000,
+        require_email=False,
+    )
+    results = YouTubeClient.search_content(client, filters)
+    ids = [v.video_id for m in results for v in m.videos]
+    assert ids == ["new"]

@@ -15,14 +15,35 @@ from contact_creator.models import (
 )
 
 
-def published_after_iso(months: int, *, now: datetime | None = None) -> str:
-    """대략 N개월 전 시각을 RFC3339(Z)로 반환한다."""
-    if months < 1:
-        raise ValueError("months는 1 이상이어야 합니다.")
+def published_after_iso(
+    months: int = 3,
+    *,
+    days: int | None = None,
+    now: datetime | None = None,
+) -> str:
+    """최근 N일 또는 N개월 컷오프를 RFC3339(Z)로 반환한다. days가 있으면 우선."""
     current = now or datetime.now(timezone.utc)
-    # 달 길이 차이를 피하기 위해 30일 단위로 계산
-    cutoff = current - timedelta(days=30 * months)
+    if days is not None:
+        if days < 1:
+            raise ValueError("days는 1 이상이어야 합니다.")
+        cutoff = current - timedelta(days=days)
+    else:
+        if months < 1:
+            raise ValueError("months는 1 이상이어야 합니다.")
+        # 달 길이 차이를 피하기 위해 30일 단위로 계산
+        cutoff = current - timedelta(days=30 * months)
     return cutoff.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_published_at(value: str) -> datetime | None:
+    if not value:
+        return None
+    try:
+        # 예: 2026-07-21T03:25:49Z
+        normalized = value.replace("Z", "+00:00")
+        return datetime.fromisoformat(normalized).astimezone(timezone.utc)
+    except ValueError:
+        return None
 
 
 def text_has_keywords(
@@ -51,19 +72,23 @@ class YouTubeClient:
     def search_content(
         self, filters: ContentSearchFilters
     ) -> list[ChannelContentMatch]:
-        """최근 N개월 영상 중 키워드·조회수 조건을 만족하는 채널/콘텐츠를 찾는다."""
+        """최근 기간 내 영상 중 키워드·조회수 조건을 만족하는 채널/콘텐츠를 찾는다."""
         if not filters.content_keywords:
             raise ValueError("content_keywords가 비어 있습니다.")
 
-        video_ids = self._search_video_ids(filters)
+        if filters.source == "popular":
+            video_ids = self._popular_video_ids(filters)
+        else:
+            video_ids = self._search_video_ids(filters)
         if not video_ids:
             return []
 
         videos = self.get_videos(video_ids)
+        cutoff = published_after_iso(filters.months, days=filters.days)
         matched_videos = [
             video
             for video in videos
-            if self._video_matches_content_filters(video, filters)
+            if self._video_matches_content_filters(video, filters, cutoff=cutoff)
         ]
         if not matched_videos:
             return []
@@ -134,7 +159,8 @@ class YouTubeClient:
         page_token: str | None = None
         remaining = max(1, filters.max_videos)
         query = " ".join(filters.content_keywords)
-        published_after = published_after_iso(filters.months)
+        published_after = published_after_iso(filters.months, days=filters.days)
+        order = filters.order or "viewCount"
 
         while remaining > 0:
             page_size = min(50, remaining)
@@ -143,7 +169,7 @@ class YouTubeClient:
                 "type": "video",
                 "q": query,
                 "maxResults": page_size,
-                "order": "viewCount",
+                "order": order,
                 "publishedAfter": published_after,
             }
             if filters.region_code:
@@ -161,6 +187,43 @@ class YouTubeClient:
 
             page_token = response.get("nextPageToken")
             remaining = filters.max_videos - len(ids)
+            if not page_token:
+                break
+
+        return ids[: filters.max_videos]
+
+    def _popular_video_ids(self, filters: ContentSearchFilters) -> list[str]:
+        """지역별 mostPopular(인기) 차트에서 후보 영상 ID를 가져온다.
+
+        YouTube Data API는 '인기 급상승' 탭과 동일한 알고리즘을 제공하지 않는다.
+        chart=mostPopular 는 지역 인기 영상에 가장 가까운 공식 엔드포인트다.
+        """
+        ids: list[str] = []
+        page_token: str | None = None
+        remaining = max(1, min(filters.max_videos, 50))
+        region = filters.region_code or (
+            filters.countries[0] if filters.countries else "KR"
+        )
+
+        while remaining > 0:
+            page_size = min(50, remaining)
+            request_kwargs: dict[str, Any] = {
+                "part": "id",
+                "chart": "mostPopular",
+                "regionCode": region,
+                "maxResults": page_size,
+            }
+            if page_token:
+                request_kwargs["pageToken"] = page_token
+
+            response = self._youtube.videos().list(**request_kwargs).execute()
+            for item in response.get("items", []):
+                video_id = item.get("id")
+                if video_id and video_id not in ids:
+                    ids.append(video_id)
+
+            page_token = response.get("nextPageToken")
+            remaining = min(filters.max_videos, 50) - len(ids)
             if not page_token:
                 break
 
@@ -201,10 +264,20 @@ class YouTubeClient:
         return channels
 
     def _video_matches_content_filters(
-        self, video: VideoMatch, filters: ContentSearchFilters
+        self,
+        video: VideoMatch,
+        filters: ContentSearchFilters,
+        *,
+        cutoff: str,
     ) -> bool:
         if video.view_count < filters.min_video_views:
             return False
+
+        published = parse_published_at(video.published_at)
+        cutoff_dt = parse_published_at(cutoff)
+        if published is not None and cutoff_dt is not None and published < cutoff_dt:
+            return False
+
         haystack = f"{video.title}\n{video.description}"
         return text_has_keywords(
             haystack,

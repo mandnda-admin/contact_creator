@@ -150,13 +150,29 @@ def search_content(
         help="영상 제목/설명(자세히 보기)에서 찾을 키워드. 콤마로 여러 개 가능",
     ),
     months: int = typer.Option(
-        3, "--months", "-m", help="최근 N개월 내 업로드된 영상만"
+        3, "--months", "-m", help="최근 N개월 내 업로드된 영상만 (--days 미지정 시)"
+    ),
+    days: Optional[int] = typer.Option(
+        None,
+        "--days",
+        "-d",
+        help="최근 N일 내 업로드된 영상만 (지정 시 --months보다 우선)",
     ),
     min_views: int = typer.Option(
         10000, "--min-views", help="영상 최소 조회수 M"
     ),
     max_videos: int = typer.Option(
         50, "--max-videos", help="YouTube에서 가져올 후보 영상 최대 수"
+    ),
+    order: str = typer.Option(
+        "viewCount",
+        "--order",
+        help="검색 정렬: date|rating|relevance|title|viewCount|videoCount",
+    ),
+    source: str = typer.Option(
+        "search",
+        "--source",
+        help="후보 수집 방식: search(키워드 검색) | popular(지역 인기 차트)",
     ),
     require_all_keywords: bool = typer.Option(
         False,
@@ -207,12 +223,33 @@ def search_content(
         help="메일 발송용 채널 CSV (기존 send 명령과 호환)",
     ),
 ) -> None:
-    """최근 N개월 영상 키워드·조회수 조건으로 유튜버와 콘텐츠를 찾습니다.
+    """최근 기간 영상 키워드·조회수 조건으로 유튜버와 콘텐츠를 찾습니다.
 
     기존 채널 필터(구독자/국가/이메일 등)는 그대로 적용됩니다.
+    --days 가 있으면 --months 보다 우선합니다.
+    --source popular 는 지역 인기(mostPopular) 차트에서 후보를 가져옵니다.
     """
+    if days is not None and days < 1:
+        console.print("[red]--days 는 1 이상이어야 합니다.[/red]")
+        raise typer.Exit(code=1)
     if months < 1:
         console.print("[red]--months 는 1 이상이어야 합니다.[/red]")
+        raise typer.Exit(code=1)
+    if source not in {"search", "popular"}:
+        console.print("[red]--source 는 search 또는 popular 여야 합니다.[/red]")
+        raise typer.Exit(code=1)
+    allowed_orders = {
+        "date",
+        "rating",
+        "relevance",
+        "title",
+        "videoCount",
+        "viewCount",
+    }
+    if order not in allowed_orders:
+        console.print(
+            f"[red]--order 는 {', '.join(sorted(allowed_orders))} 중 하나여야 합니다.[/red]"
+        )
         raise typer.Exit(code=1)
 
     settings = get_settings()
@@ -236,14 +273,19 @@ def search_content(
         relevance_language=language,
         content_keywords=content_keywords,
         months=months,
+        days=days,
         min_video_views=min_views,
         max_videos=max_videos,
         require_all_keywords=require_all_keywords,
+        order=order,
+        source=source,
     )
 
+    window = f"days={days}" if days is not None else f"months={months}"
     console.print(
         f"[cyan]콘텐츠 검색 중...[/cyan] "
-        f"keywords={content_keywords!r}, months={months}, min_views={min_views:,}"
+        f"keywords={content_keywords!r}, {window}, min_views={min_views:,}, "
+        f"source={source}, order={order}"
     )
     client = YouTubeClient(api_key)
     raw = client.search_content(filters)
