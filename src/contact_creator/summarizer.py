@@ -37,7 +37,7 @@ class VideoSummaryResult:
 
 
 class GeminiSummarizer:
-    def __init__(self, api_key: str, model: str = "gemini-2.0-flash") -> None:
+    def __init__(self, api_key: str, model: str = "gemini-flash-lite-latest") -> None:
         self.api_key = api_key
         self.model = model
         self._client = genai.Client(api_key=api_key)
