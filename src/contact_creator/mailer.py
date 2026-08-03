@@ -253,6 +253,12 @@ def write_content_matches_csv(
                 )
 
 
+def read_content_matches_csv(path: Path) -> list[dict[str, str]]:
+    """콘텐츠 검색 CSV를 행 리스트로 읽는다."""
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
 def write_channels_from_content_csv(
     path: Path, matches: list[ChannelContentMatch]
 ) -> None:

@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     )
 
     youtube_api_key: str = Field(default="", alias="YOUTUBE_API_KEY")
+    gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
+    gemini_model: str = Field(default="gemini-2.0-flash", alias="GEMINI_MODEL")
     smtp_host: str = Field(default="smtp.gmail.com", alias="SMTP_HOST")
     smtp_port: int = Field(default=587, alias="SMTP_PORT")
     smtp_user: str = Field(default="", alias="SMTP_USER")
@@ -28,6 +30,14 @@ class Settings(BaseSettings):
                 "YOUTUBE_API_KEY가 없습니다. .env 파일을 만들거나 환경변수를 설정하세요."
             )
         return self.youtube_api_key
+
+    def require_gemini_key(self) -> str:
+        if not self.gemini_api_key:
+            raise ValueError(
+                "GEMINI_API_KEY가 없습니다. Google AI Studio에서 키를 발급해 "
+                ".env에 설정하세요. https://aistudio.google.com/apikey"
+            )
+        return self.gemini_api_key
 
     def require_smtp(self) -> None:
         missing = [

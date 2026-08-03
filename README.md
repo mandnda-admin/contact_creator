@@ -6,14 +6,16 @@ YouTube에서 채널을 검색하고, 구독자 수·국가·키워드 등 조�
 
 1. **검색** — YouTube Data API로 채널 검색
 2. **콘텐츠 키워드 검색** — 최근 N개월·조회수 M 이상·제목/설명 키워드 매칭 영상과 유튜버
-3. **필터** — 구독자 수, 영상 수, 국가, 포함/제외 키워드, 이메일 유무
-4. **이메일 추출** — 채널 설명/브랜딩 텍스트에서 주소 파싱
-5. **발송** — Jinja 템플릿으로 개인화된 메일 작성 (기본값: dry-run)
+3. **영상 요약** — Gemini로 선택한 YouTube 콘텐츠 내용 요약
+4. **필터** — 구독자 수, 영상 수, 국가, 포함/제외 키워드, 이메일 유무
+5. **이메일 추출** — 채널 설명/브랜딩 텍스트에서 주소 파싱
+6. **발송** — Jinja 템플릿으로 개인화된 메일 작성 (기본값: dry-run)
 
 ## 준비물
 
 - Python 3.11+
 - [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) API 키
+- (영상 요약 시) [Gemini API 키](https://aistudio.google.com/apikey) — YouTube 키와 **별개**
 - (실제 발송 시) SMTP 계정 — Gmail이면 [앱 비밀번호](https://myaccount.google.com/apppasswords) 권장
 
 ## 설치
@@ -72,6 +74,28 @@ contact-creator search-content \
 - 콘솔: 채널별로 매칭 영상 제목·조회수·게시일·**영상 링크** 출력
 
 여러 키워드는 콤마로 구분합니다. 기본은 **하나라도 포함**이면 통과, `--all-keywords`면 전부 포함이어야 합니다.
+
+### 1-c) Gemini 영상 요약
+
+`search-content` 결과에서 영상을 고른 뒤 Gemini로 내용을 요약합니다.
+
+```bash
+# 1) 목록에서 인덱스 확인
+contact-creator list-content -i output/20260803_130745_스파이더맨_days3_months3_content.csv
+
+# 2) 선택한 영상 요약
+contact-creator summarize \
+  -i output/20260803_130745_스파이더맨_days3_months3_content.csv \
+  --index 0 \
+  -o output/summary_0.txt
+
+# 또는 URL 직접 지정
+contact-creator summarize -u "https://www.youtube.com/watch?v=VIDEO_ID"
+```
+
+- `.env`에 `GEMINI_API_KEY` 필요 ([AI Studio](https://aistudio.google.com/apikey))
+- 기본은 영상 URI 분석, 실패 시 제목/설명 메타데이터로 폴백
+- `--metadata-only`면 메타데이터만 사용
 
 ### 2) 메일 미리보기
 
@@ -150,11 +174,13 @@ pytest
 
 ```
 src/contact_creator/
-  cli.py               # search / search-content / send / preview-email
+  cli.py               # search / search-content / list-content / summarize / send ...
   youtube_client.py    # YouTube Data API (채널·영상)
+  summarizer.py        # Gemini 영상 요약
   filters.py           # 채널·콘텐츠 조건 필터
   email_extractor.py   # 이메일 파싱
   mailer.py            # SMTP + CSV I/O
+  naming.py            # 검색 결과 파일명
   config.py            # .env 설정
 templates/             # 메일 제목/본문 템플릿
 ```

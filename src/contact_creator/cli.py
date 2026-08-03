@@ -17,12 +17,18 @@ from contact_creator.mailer import (
     append_send_log,
     load_template_file,
     read_channels_csv,
+    read_content_matches_csv,
     write_channels_csv,
     write_channels_from_content_csv,
     write_content_matches_csv,
 )
 from contact_creator.models import ChannelContentMatch, ContentSearchFilters, SearchFilters
 from contact_creator.naming import default_content_output_paths
+from contact_creator.summarizer import (
+    DEFAULT_SUMMARY_PROMPT,
+    GeminiSummarizer,
+    VideoSummaryRequest,
+)
 from contact_creator.youtube_client import YouTubeClient
 
 app = typer.Typer(
@@ -314,6 +320,141 @@ def search_content(
         f"(채널 {len(matched)}개 / 영상 {video_count}개), "
         f"메일용 채널 CSV: {channels_output_path}"
     )
+
+
+@app.command("list-content")
+def list_content(
+    input_csv: Path = typer.Option(
+        ...,
+        "--input",
+        "-i",
+        help="search-content 결과 CSV (*_content.csv)",
+    ),
+) -> None:
+    """콘텐츠 검색 CSV의 영상 목록을 인덱스와 함께 보여줍니다."""
+    rows = read_content_matches_csv(input_csv)
+    if not rows:
+        console.print("[yellow]CSV가 비어 있습니다.[/yellow]")
+        raise typer.Exit(code=1)
+
+    table = Table(title=f"콘텐츠 {len(rows)}개 — {input_csv}")
+    table.add_column("#", justify="right")
+    table.add_column("채널")
+    table.add_column("조회수", justify="right")
+    table.add_column("제목")
+    table.add_column("링크")
+    for index, row in enumerate(rows):
+        views = int(row.get("video_view_count") or 0)
+        table.add_row(
+            str(index),
+            row.get("channel_title") or "-",
+            f"{views:,}",
+            (row.get("video_title") or "")[:50],
+            row.get("video_url") or "-",
+        )
+    console.print(table)
+    console.print(
+        "요약: [cyan]contact-creator summarize -i "
+        f"{input_csv} --index N[/cyan]"
+    )
+
+
+@app.command("summarize")
+def summarize(
+    url: Optional[str] = typer.Option(
+        None, "--url", "-u", help="요약할 YouTube 영상 URL"
+    ),
+    input_csv: Optional[Path] = typer.Option(
+        None,
+        "--input",
+        "-i",
+        help="search-content 결과 CSV (*_content.csv)",
+    ),
+    index: Optional[int] = typer.Option(
+        None, "--index", help="CSV에서 고를 영상 인덱스 (list-content 참고)"
+    ),
+    metadata_only: bool = typer.Option(
+        False,
+        "--metadata-only",
+        help="영상 분석 대신 제목/설명만으로 요약",
+    ),
+    prompt_file: Optional[Path] = typer.Option(
+        None, "--prompt-file", help="커스텀 요약 프롬프트 파일"
+    ),
+    output: Optional[Path] = typer.Option(
+        None, "--output", "-o", help="요약 결과 저장 경로 (txt)"
+    ),
+) -> None:
+    """Gemini로 YouTube 영상 내용을 요약합니다.
+
+    --url 또는 (--input + --index) 중 하나를 사용하세요.
+    """
+    if not url and (input_csv is None or index is None):
+        console.print(
+            "[red]--url 또는 (--input 과 --index)를 지정하세요. "
+            "먼저 list-content로 인덱스를 확인하면 됩니다.[/red]"
+        )
+        raise typer.Exit(code=1)
+
+    title = ""
+    description = ""
+    channel_title = ""
+    video_url = url or ""
+
+    if input_csv is not None and index is not None:
+        rows = read_content_matches_csv(input_csv)
+        if not rows:
+            console.print("[yellow]CSV가 비어 있습니다.[/yellow]")
+            raise typer.Exit(code=1)
+        if index < 0 or index >= len(rows):
+            console.print(f"[red]index 범위 오류: 0~{len(rows) - 1}[/red]")
+            raise typer.Exit(code=1)
+        row = rows[index]
+        video_url = row.get("video_url") or ""
+        title = row.get("video_title") or ""
+        description = row.get("video_description") or ""
+        channel_title = row.get("channel_title") or ""
+        if not video_url:
+            console.print("[red]선택한 행에 video_url이 없습니다.[/red]")
+            raise typer.Exit(code=1)
+
+    settings = get_settings()
+    api_key = settings.require_gemini_key()
+    prompt = load_template_file(prompt_file, DEFAULT_SUMMARY_PROMPT)
+
+    console.print(f"[cyan]Gemini 요약 중...[/cyan] model={settings.gemini_model}")
+    console.print(f"영상: {title or video_url}")
+    if channel_title:
+        console.print(f"채널: {channel_title}")
+
+    summarizer = GeminiSummarizer(api_key, model=settings.gemini_model)
+    result = summarizer.summarize(
+        VideoSummaryRequest(
+            video_url=video_url,
+            title=title,
+            description=description,
+            channel_title=channel_title,
+            prompt=prompt,
+        ),
+        prefer_video=not metadata_only,
+    )
+
+    console.rule(f"요약 ({result.mode})")
+    console.print(result.summary)
+    console.rule()
+
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(
+            f"URL: {result.video_url}\n"
+            f"Model: {result.model}\n"
+            f"Mode: {result.mode}\n"
+            f"Title: {title}\n"
+            f"Channel: {channel_title}\n\n"
+            f"{result.summary}\n",
+            encoding="utf-8",
+        )
+        console.print(f"[green]저장:[/green] {output}")
 
 
 @app.command("send")
