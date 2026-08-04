@@ -100,11 +100,24 @@ class GmailDraftClient:
         auth_url = self.start_manual_auth()
         raise ManualAuthRequired(auth_url)
 
+    def _manual_redirect_uri(self) -> str:
+        """Desktop OAuth client secrets에 등록된 localhost redirect를 사용한다."""
+        raw = json.loads(self.client_secrets.read_text(encoding="utf-8"))
+        block = raw.get("installed") or raw.get("web") or {}
+        uris = block.get("redirect_uris") or []
+        for uri in uris:
+            if isinstance(uri, str) and "localhost" in uri:
+                return uri.rstrip("/")
+        # Google Desktop 클라이언트의 기본값
+        return "http://localhost"
+
     def start_manual_auth(self) -> str:
         """인증 URL을 만들고 PKCE verifier를 임시 저장한다."""
         flow = InstalledAppFlow.from_client_secrets_file(
             str(self.client_secrets), GMAIL_SCOPES
         )
+        redirect_uri = self._manual_redirect_uri()
+        flow.redirect_uri = redirect_uri
         auth_url, state = flow.authorization_url(
             access_type="offline",
             include_granted_scopes="true",
@@ -112,6 +125,7 @@ class GmailDraftClient:
         )
         pending = {
             "state": state,
+            "redirect_uri": redirect_uri,
             "code_verifier": getattr(flow, "code_verifier", None),
         }
         self.pending_path.parent.mkdir(parents=True, exist_ok=True)
@@ -133,11 +147,15 @@ class GmailDraftClient:
         flow = InstalledAppFlow.from_client_secrets_file(
             str(self.client_secrets), GMAIL_SCOPES
         )
+        redirect_uri = self._manual_redirect_uri()
         if self.pending_path.exists():
             pending = json.loads(self.pending_path.read_text(encoding="utf-8"))
             verifier = pending.get("code_verifier")
             if verifier:
                 flow.code_verifier = verifier
+            if pending.get("redirect_uri"):
+                redirect_uri = pending["redirect_uri"]
+        flow.redirect_uri = redirect_uri
 
         flow.fetch_token(code=code)
         creds = flow.credentials
