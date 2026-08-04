@@ -24,7 +24,8 @@ from contact_creator.models import (
     ContentSearchFilters,
     VideoMatch,
 )
-from contact_creator.review import GeminiMailReviewer, format_review_html
+from contact_creator.diff_utils import highlight_changes_red
+from contact_creator.review import GeminiMailReviewer
 from contact_creator.summarizer import GeminiSummarizer, VideoSummaryRequest
 from contact_creator.template_catalog import load_catalog, render_template
 from contact_creator.youtube_client import YouTubeClient
@@ -52,6 +53,9 @@ def init_state() -> None:
         "compose_vars": {},
         "compose_subject_id": "",
         "compose_body_id": "",
+        "compose_recipient_email": "",
+        "compose_channel_title": "",
+        "polish_field_html": {},  # field_key -> red highlight html (persists across edits)
         "last_send_status": "",
         "flow_source": "search",  # search | creators
     }
@@ -72,16 +76,29 @@ def video_label(match: ChannelContentMatch, video: VideoMatch) -> str:
     )
 
 
-def go_compose_from_search(match: ChannelContentMatch, video: VideoMatch) -> None:
-    st.session_state.selected_channel = match.channel
-    st.session_state.selected_video = video
-    st.session_state.flow_source = "search"
-    st.session_state.page = "compose"
+def _reset_compose_draft_state() -> None:
     st.session_state.draft_subject = ""
     st.session_state.draft_body = ""
     st.session_state.reviewed_subject = ""
     st.session_state.reviewed_body = ""
     st.session_state.review_html = ""
+    st.session_state.polish_field_html = {}
+    st.session_state.pop("_pending_polish", None)
+    for key in list(st.session_state.keys()):
+        key_str = str(key)
+        if key_str.startswith("final_") or key_str.startswith("compose_var_"):
+            del st.session_state[key]
+
+
+def go_compose_from_search(match: ChannelContentMatch, video: VideoMatch) -> None:
+    st.session_state.selected_channel = match.channel
+    st.session_state.selected_video = video
+    st.session_state.flow_source = "search"
+    st.session_state.page = "compose"
+    st.session_state.compose_recipient_email = match.channel.primary_email() or ""
+    st.session_state.compose_channel_title = match.channel.title
+    st.session_state.compose_vars = {}
+    _reset_compose_draft_state()
 
 
 def go_compose_from_creator(channel: ChannelCandidate) -> None:
@@ -90,11 +107,10 @@ def go_compose_from_creator(channel: ChannelCandidate) -> None:
     st.session_state.summary_text = ""
     st.session_state.flow_source = "creators"
     st.session_state.page = "compose"
-    st.session_state.draft_subject = ""
-    st.session_state.draft_body = ""
-    st.session_state.reviewed_subject = ""
-    st.session_state.reviewed_body = ""
-    st.session_state.review_html = ""
+    st.session_state.compose_recipient_email = channel.primary_email() or ""
+    st.session_state.compose_channel_title = channel.title
+    st.session_state.compose_vars = {}
+    _reset_compose_draft_state()
 
 
 def page_search() -> None:
@@ -192,13 +208,10 @@ def page_search() -> None:
             except Exception as exc:  # noqa: BLE001
                 st.error(f"요약 실패: {exc}")
     with c2:
-        can_mail = bool(match.channel.primary_email())
-        if st.button("메일 작성하기", disabled=not can_mail):
-            if not can_mail:
-                st.warning("이메일이 없는 채널입니다.")
-            else:
-                go_compose_from_search(match, video)
-                st.rerun()
+        # 이메일이 없어도 작성 화면에서 직접 입력 가능
+        if st.button("메일 작성하기"):
+            go_compose_from_search(match, video)
+            st.rerun()
 
     if st.session_state.summary_text and st.session_state.selected_video == video:
         st.subheader(f"요약 ({st.session_state.summary_mode})")
@@ -231,23 +244,39 @@ def _split_template_segments(template_text: str) -> list[tuple[str, str]]:
     return segments
 
 
+def _polish_html_block(field_key: str) -> None:
+    """다듬기로 저장된 붉은색 하이라이트를 표시한다. 이후 편집해도 유지된다."""
+    polish_map: dict = st.session_state.get("polish_field_html") or {}
+    marked = polish_map.get(field_key)
+    if not marked:
+        return
+    st.markdown(
+        f"<div style='white-space:pre-wrap;line-height:1.5;margin:0.1rem 0 0.55rem;"
+        f"padding:0.4rem 0.55rem;border-left:3px solid #dc2626;background:#fff7f7;"
+        f"font-size:0.92rem;'>{marked}</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _var_widget_key(var_name: str) -> str:
+    return f"compose_var_{var_name}"
+
+
 def _render_inline_template(
     *,
     title: str,
     template_text: str,
     blank_keys: set[str],
     context: dict[str, object],
-    key_prefix: str,
     collected_vars: dict[str, str],
 ) -> None:
     """미리보기 본문 안에 공란 edit box를 인라인으로 배치한다."""
     st.markdown(f"**{title}**")
     with st.container(border=True):
-        for index, (kind, value) in enumerate(_split_template_segments(template_text)):
+        for _index, (kind, value) in enumerate(_split_template_segments(template_text)):
             if kind == "text":
                 if not value:
                     continue
-                # 연속 개행 보존
                 st.markdown(
                     f"<div style='white-space:pre-wrap;line-height:1.55;"
                     f"color:#1f2937;margin:0.15rem 0;'>{html.escape(value)}</div>",
@@ -257,7 +286,7 @@ def _render_inline_template(
 
             var_name = value
             if var_name in blank_keys:
-                widget_key = f"{key_prefix}_{var_name}"
+                widget_key = _var_widget_key(var_name)
                 if widget_key not in st.session_state:
                     st.session_state[widget_key] = st.session_state.compose_vars.get(
                         var_name, ""
@@ -272,18 +301,53 @@ def _render_inline_template(
                     help=f"공란: {var_name}",
                 )
                 collected_vars[var_name] = str(st.session_state.get(widget_key, ""))
+                _polish_html_block(var_name)
             else:
                 filled = str(context.get(var_name, ""))
-                st.markdown(
-                    f"<div style='white-space:pre-wrap;line-height:1.55;"
-                    f"font-weight:600;color:#111827;margin:0.15rem 0;'>"
-                    f"{html.escape(filled)}</div>",
-                    unsafe_allow_html=True,
-                )
+                polish_map: dict = st.session_state.get("polish_field_html") or {}
+                marked = polish_map.get(var_name)
+                if marked:
+                    st.markdown(
+                        f"<div style='white-space:pre-wrap;line-height:1.55;"
+                        f"font-weight:600;margin:0.15rem 0;'>{marked}</div>",
+                        unsafe_allow_html=True,
+                    )
+                else:
+                    st.markdown(
+                        f"<div style='white-space:pre-wrap;line-height:1.55;"
+                        f"font-weight:600;color:#111827;margin:0.15rem 0;'>"
+                        f"{html.escape(filled)}</div>",
+                        unsafe_allow_html=True,
+                    )
+
+
+def _apply_pending_polish() -> None:
+    """위젯 생성 전에 다듬기 결과를 session_state에 반영한다."""
+    pending = st.session_state.pop("_pending_polish", None)
+    if not pending:
+        return
+    if "compose_channel_title" in pending:
+        st.session_state.compose_channel_title = pending["compose_channel_title"]
+    for var_name, value in (pending.get("vars") or {}).items():
+        st.session_state[_var_widget_key(var_name)] = value
+        st.session_state.compose_vars[var_name] = value
+    if "polish_field_html" in pending:
+        st.session_state.polish_field_html = pending["polish_field_html"]
+    if "draft_subject" in pending:
+        st.session_state.draft_subject = pending["draft_subject"]
+        st.session_state.reviewed_subject = pending["draft_subject"]
+    if "draft_body" in pending:
+        st.session_state.draft_body = pending["draft_body"]
+        st.session_state.reviewed_body = pending["draft_body"]
+    st.session_state._polish_flash = True
 
 
 def page_compose() -> None:
     st.header("메일 작성 · 검토 · 발송")
+    _apply_pending_polish()
+    if st.session_state.pop("_polish_flash", False):
+        st.success("다듬기 완료. 변경된 텍스트는 붉은색으로 표시됩니다.")
+
     channel: ChannelCandidate | None = st.session_state.selected_channel
     if channel is None:
         st.warning("먼저 콘텐츠 또는 크리에이터를 선택하세요.")
@@ -293,12 +357,30 @@ def page_compose() -> None:
         return
 
     video: VideoMatch | None = st.session_state.selected_video
-    st.markdown(f"**수신:** `{channel.primary_email()}` · **채널:** {channel.title}")
     if video:
         st.markdown(f"**관련 영상:** [{video.title}]({video.video_url})")
     if st.session_state.summary_text:
         with st.expander("영상 요약 다시 보기"):
             st.markdown(st.session_state.summary_text)
+
+    st.subheader("수신 정보")
+    st.caption("검색 결과에서 가져온 기본값을 그대로 쓰거나, 직접 수정할 수 있습니다.")
+    ec1, ec2 = st.columns(2)
+    with ec1:
+        st.text_input(
+            "수신 메일",
+            key="compose_recipient_email",
+            placeholder="creator@example.com",
+            help="기본값은 콘텐츠 검색에서 추출된 메일 주소입니다.",
+        )
+    with ec2:
+        st.text_input(
+            "채널명",
+            key="compose_channel_title",
+            placeholder="채널명",
+            help="기본값은 콘텐츠 검색에서 가져온 채널명입니다.",
+        )
+    _polish_html_block("channel_title")
 
     catalog = load_catalog(CATALOG_PATH)
     subject_options = {f"{s.name} ({s.id})": s for s in catalog.subjects}
@@ -314,8 +396,9 @@ def page_compose() -> None:
 
     blank_keys = set(subject_spec.blanks) | set(body_spec.blanks)
     settings = get_settings()
+    channel_title = str(st.session_state.get("compose_channel_title") or channel.title)
     context: dict[str, object] = {
-        "channel_title": channel.title,
+        "channel_title": channel_title,
         "channel_url": channel.channel_url,
         "subscriber_count": channel.subscriber_count,
         "sender_name": settings.smtp_from_name,
@@ -329,7 +412,7 @@ def page_compose() -> None:
     st.subheader("미리보기 · 공란 입력")
     st.caption(
         "템플릿 미리보기 안에 공란(var) edit box가 표시됩니다. "
-        "기본은 한 줄이며, 내용이 길어지면 아래로 확장됩니다."
+        "「다듬기」로 교정된 구간은 붉은색으로 표시되며, 이후 수정해도 표시가 유지됩니다."
     )
 
     _render_inline_template(
@@ -337,7 +420,6 @@ def page_compose() -> None:
         template_text=subject_tpl,
         blank_keys=blank_keys,
         context=context,
-        key_prefix=f"var_{subject_spec.id}_{body_spec.id}_subject",
         collected_vars=vars_input,
     )
     st.markdown("")
@@ -346,11 +428,13 @@ def page_compose() -> None:
         template_text=body_tpl,
         blank_keys=blank_keys,
         context=context,
-        key_prefix=f"var_{subject_spec.id}_{body_spec.id}_body",
         collected_vars=vars_input,
     )
 
     context.update(vars_input)
+    st.session_state.compose_vars = dict(vars_input)
+    st.session_state.compose_subject_id = subject_spec.id
+    st.session_state.compose_body_id = body_spec.id
 
     missing = [k for k in sorted(blank_keys) if not str(vars_input.get(k, "")).strip()]
     if missing:
@@ -358,152 +442,181 @@ def page_compose() -> None:
     elif blank_keys:
         st.success("모든 공란이 입력되었습니다.")
 
-    confirm_col, _ = st.columns([1, 3])
-    with confirm_col:
-        confirm = st.button(
-            "이 초안으로 확정",
+    try:
+        rendered_subject = render_template(subject_tpl, context)
+        rendered_body = render_template(body_tpl, context)
+    except Exception as exc:  # noqa: BLE001
+        st.error(f"템플릿 렌더 실패: {exc}")
+        return
+
+    polish_map: dict = st.session_state.get("polish_field_html") or {}
+    if polish_map.get("__subject__") or polish_map.get("__body__"):
+        st.subheader("다듬기 결과 미리보기")
+        if polish_map.get("__subject__"):
+            st.markdown("**제목**")
+            _polish_html_block("__subject__")
+        if polish_map.get("__body__"):
+            st.markdown("**본문**")
+            _polish_html_block("__body__")
+
+    st.divider()
+    st.subheader("다듬기 · 발송")
+
+    account_id = None
+    account = None
+    if ACCOUNTS_PATH.exists():
+        book = load_accounts(ACCOUNTS_PATH)
+        account_labels = {
+            f"{a.label or a.id} <{a.from_email}>": a for a in book.accounts
+        }
+        picked = st.selectbox("발송 계정", list(account_labels.keys()))
+        account = account_labels[picked]
+        account_id = account.id
+    else:
+        st.warning("accounts.yaml 이 없습니다. .env 기본 SMTP로 발송을 시도합니다.")
+
+    dry_run = st.checkbox("Dry-run (실제 발송 안 함)", value=False)
+
+    action_cols = st.columns([1, 1, 3])
+    with action_cols[0]:
+        polish_clicked = st.button(
+            "다듬기",
+            use_container_width=True,
+            help="제목·본문·채널명·공란 전체를 LLM이 검수해 오타·문맥을 자동 수정합니다.",
+        )
+    with action_cols[1]:
+        send_clicked = st.button(
+            "발송",
             type="primary",
+            use_container_width=True,
             disabled=bool(missing),
-            help="미리보기 내용을 초안으로 확정합니다. 이후 검토/발송으로 진행하세요.",
         )
-    if confirm:
+
+    if polish_clicked:
         try:
-            subject = render_template(subject_tpl, context)
-            body = render_template(body_tpl, context)
-            st.session_state.draft_subject = subject
-            st.session_state.draft_body = body
-            st.session_state.compose_vars = vars_input
-            st.session_state.compose_subject_id = subject_spec.id
-            st.session_state.compose_body_id = body_spec.id
-            st.session_state.reviewed_subject = subject
-            st.session_state.reviewed_body = body
-            st.session_state.review_html = ""
-            st.session_state["final_subject_input"] = subject
-            st.session_state["final_body_input"] = body
-            st.success("초안이 확정되었습니다.")
-        except Exception as exc:  # noqa: BLE001
-            st.error(f"템플릿 렌더 실패: {exc}")
-
-    if st.session_state.draft_subject:
-        st.divider()
-        st.subheader("확정된 초안")
-        st.text_input("제목(확정)", value=st.session_state.draft_subject, disabled=True)
-        st.text_area(
-            "본문(확정)",
-            value=st.session_state.draft_body,
-            height=_growing_area_height(st.session_state.draft_body, min_height=120),
-            disabled=True,
-        )
-
-        if st.button("검토하기"):
-            try:
-                reviewer = GeminiMailReviewer(
-                    settings.require_gemini_key(), model=settings.gemini_model
+            reviewer = GeminiMailReviewer(
+                settings.require_gemini_key(), model=settings.gemini_model
+            )
+            with st.spinner("Gemini가 전체 내용을 다듬는 중..."):
+                result = reviewer.review(
+                    rendered_subject,
+                    rendered_body,
+                    channel_title=channel_title,
+                    vars_map=vars_input,
                 )
-                with st.spinner("Gemini 검수 중..."):
-                    result = reviewer.review(
-                        st.session_state.draft_subject,
-                        st.session_state.draft_body,
-                    )
-                st.session_state.reviewed_subject = result.revised_subject
-                st.session_state.reviewed_body = result.revised_body
-                st.session_state.review_html = format_review_html(result)
-                st.session_state["final_subject_input"] = result.revised_subject
-                st.session_state["final_body_input"] = result.revised_body
-                st.success("검수 완료. 아래에서 수정본을 확인하고 편집할 수 있습니다.")
-            except Exception as exc:  # noqa: BLE001
-                st.error(f"검수 실패: {exc}")
 
-        if st.session_state.review_html:
-            st.subheader("검수 하이라이트")
-            st.components.v1.html(st.session_state.review_html, height=420, scrolling=True)
-
-        st.subheader("최종 수정본 (발송 전 편집 가능)")
-        if "final_subject_input" not in st.session_state:
-            st.session_state["final_subject_input"] = (
-                st.session_state.reviewed_subject or st.session_state.draft_subject
+            next_polish: dict[str, str] = dict(
+                st.session_state.get("polish_field_html") or {}
             )
-        if "final_body_input" not in st.session_state:
-            st.session_state["final_body_input"] = (
-                st.session_state.reviewed_body or st.session_state.draft_body
+            pending_vars: dict[str, str] = {}
+            pending_title = channel_title
+
+            revised_title = result.revised_channel_title or channel_title
+            if revised_title != channel_title:
+                next_polish["channel_title"] = highlight_changes_red(
+                    channel_title, revised_title
+                )
+                pending_title = revised_title
+
+            for var_name, old_value in vars_input.items():
+                new_value = result.revised_vars.get(var_name, old_value)
+                if new_value != old_value:
+                    next_polish[var_name] = highlight_changes_red(old_value, new_value)
+                    pending_vars[var_name] = new_value
+
+            for change in result.changes:
+                field = change.field
+                if field in blank_keys and field not in pending_vars:
+                    old_value = vars_input.get(field, change.original)
+                    new_value = change.revised
+                    if new_value and new_value != old_value:
+                        next_polish[field] = highlight_changes_red(old_value, new_value)
+                        pending_vars[field] = new_value
+
+            polished_context = dict(context)
+            polished_context["channel_title"] = pending_title
+            polished_vars = dict(vars_input)
+            polished_vars.update(pending_vars)
+            polished_context.update(polished_vars)
+            try:
+                after_subject = render_template(subject_tpl, polished_context)
+                after_body = render_template(body_tpl, polished_context)
+            except Exception:  # noqa: BLE001
+                after_subject = result.revised_subject
+                after_body = result.revised_body
+
+            display_subject = result.revised_subject or after_subject
+            display_body = result.revised_body or after_body
+            next_polish["__subject__"] = highlight_changes_red(
+                rendered_subject, display_subject
+            )
+            next_polish["__body__"] = highlight_changes_red(
+                rendered_body, display_body
             )
 
-        final_subject = st.text_area(
-            "최종 제목",
-            key="final_subject_input",
-            height=_growing_area_height(
-                str(st.session_state.get("final_subject_input", "")),
-                min_height=68,
-                max_height=160,
-            ),
-        )
-        final_body = st.text_area(
-            "최종 본문",
-            key="final_body_input",
-            height=_growing_area_height(
-                str(st.session_state.get("final_body_input", "")),
-                min_height=140,
-                max_height=480,
-            ),
-        )
-
-        st.subheader("발송")
-        account_id = None
-        account = None
-        if ACCOUNTS_PATH.exists():
-            book = load_accounts(ACCOUNTS_PATH)
-            account_labels = {
-                f"{a.label or a.id} <{a.from_email}>": a for a in book.accounts
+            # 위젯 키는 다음 렌더 시작 시(_apply_pending_polish)에 반영
+            st.session_state._pending_polish = {
+                "compose_channel_title": pending_title,
+                "vars": pending_vars,
+                "polish_field_html": next_polish,
+                "draft_subject": display_subject,
+                "draft_body": display_body,
             }
-            picked = st.selectbox("발송 계정", list(account_labels.keys()))
-            account = account_labels[picked]
-            account_id = account.id
-        else:
-            st.warning("accounts.yaml 이 없습니다. .env 기본 SMTP로 발송을 시도합니다.")
+            st.rerun()
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"다듬기 실패: {exc}")
 
-        dry_run = st.checkbox("Dry-run (실제 발송 안 함)", value=False)
-        if st.button("발송", type="primary"):
-            try:
-                mailer = Mailer(settings)
-                result = mailer.send_one(
-                    channel,
-                    subject=final_subject,
-                    body=final_body,
-                    dry_run=dry_run,
-                    account=account,
+    if send_clicked:
+        recipient = str(st.session_state.get("compose_recipient_email") or "").strip()
+        if not recipient:
+            st.error("수신 메일을 입력하세요.")
+            return
+        try:
+            send_channel = channel.model_copy(
+                update={
+                    "title": channel_title,
+                    "emails": [recipient],
+                }
+            )
+            mailer = Mailer(settings)
+            result = mailer.send_one(
+                send_channel,
+                subject=rendered_subject,
+                body=rendered_body,
+                dry_run=dry_run,
+                account=account,
+            )
+            st.session_state.last_send_status = result.status
+            if result.status == "sent":
+                store = CreatorStore(CREATORS_PATH, CREATOR_MAILS_PATH)
+                stored_vars = {
+                    key: str(context.get(key, ""))
+                    for key in sorted(
+                        set(vars_input)
+                        | set(subject_spec.blanks)
+                        | set(body_spec.blanks)
+                    )
+                }
+                creator, mail = store.record_sent_mail(
+                    send_channel,
+                    subject=rendered_subject,
+                    body_vars=stored_vars,
+                    subject_template=subject_spec.id,
+                    body_template=body_spec.id,
+                    account_id=account_id or "default",
                 )
-                st.session_state.last_send_status = result.status
-                if result.status == "sent":
-                    store = CreatorStore(CREATORS_PATH, CREATOR_MAILS_PATH)
-                    stored_vars = {
-                        key: str(context.get(key, ""))
-                        for key in sorted(
-                            set(vars_input)
-                            | set(subject_spec.blanks)
-                            | set(body_spec.blanks)
-                        )
-                    }
-                    creator, mail = store.record_sent_mail(
-                        channel,
-                        subject=final_subject,
-                        body_vars=stored_vars,
-                        subject_template=st.session_state.compose_subject_id
-                        or subject_spec.id,
-                        body_template=st.session_state.compose_body_id or body_spec.id,
-                        account_id=account_id or "default",
-                    )
-                    st.success(
-                        f"발송 완료 · 크리에이터 저장 "
-                        f"(send_count={creator.send_count}, mail_index={mail.index})"
-                    )
-                    st.session_state.page = "creators"
-                    st.rerun()
-                elif result.status == "dry_run":
-                    st.info(f"Dry-run 완료: {result.detail}")
-                else:
-                    st.warning(f"상태: {result.status} / {result.detail}")
-            except Exception as exc:  # noqa: BLE001
-                st.error(f"발송 실패: {exc}")
+                st.success(
+                    f"발송 완료 · 크리에이터 저장 "
+                    f"(send_count={creator.send_count}, mail_index={mail.index})"
+                )
+                st.session_state.page = "creators"
+                st.rerun()
+            elif result.status == "dry_run":
+                st.info(f"Dry-run 완료: {result.detail}")
+            else:
+                st.warning(f"상태: {result.status} / {result.detail}")
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"발송 실패: {exc}")
 
 
 def page_creators() -> None:

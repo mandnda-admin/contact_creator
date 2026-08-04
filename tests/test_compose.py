@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from contact_creator.diff_utils import highlight_changes
+from contact_creator.diff_utils import highlight_changes, highlight_changes_red
 from contact_creator.review import (
     MailReviewResult,
     ReviewChange,
@@ -47,6 +47,15 @@ def test_parse_json_object_with_fence():
     assert data["revised_subject"] == "제목"
 
 
+def test_highlight_changes_red_marks_inserts():
+    html = highlight_changes_red("안녕하세요", "안녕하셔요", mode="html")
+    assert "#dc2626" in html
+    assert "하셔요" in html or "요" in html
+    # 삭제된 원문 조각은 최종본 기준 표시에서 생략
+    plain = highlight_changes_red("abc", "abc", mode="html")
+    assert plain == "abc"
+
+
 def test_format_review_html_contains_colors():
     result = MailReviewResult(
         original_subject="협업 제안 드립니다",
@@ -63,5 +72,5 @@ def test_format_review_html_contains_colors():
         ],
     )
     html = format_review_html(result)
-    assert "ins" in html or "del" in html
+    assert "#dc2626" in html
     assert "제안을 드립니다" in html

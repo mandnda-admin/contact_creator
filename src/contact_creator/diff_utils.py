@@ -85,3 +85,72 @@ def _mark(text: str, *, kind: str, mode: str) -> str:
     if kind == "ins":
         return f"[green]{text}[/green]"
     return f"[red strike]{text}[/red strike]"
+
+
+def highlight_changes_red(
+    original: str,
+    revised: str,
+    *,
+    mode: str = "html",
+) -> str:
+    """변경된(추가/교체된) 텍스트만 붉은색으로 강조한다. 삭제는 표시하지 않는다."""
+    if original == revised:
+        return html.escape(revised) if mode == "html" else revised
+
+    if "\n" in original or "\n" in revised:
+        return _highlight_lines_red(original, revised, mode=mode)
+    return _highlight_chars_red(original, revised, mode=mode)
+
+
+def _mark_red(text: str, *, mode: str) -> str:
+    if not text:
+        return ""
+    if mode == "html":
+        return (
+            f'<span style="color:#dc2626;font-weight:600;background:#fef2f2">'
+            f"{html.escape(text)}</span>"
+        )
+    return f"[red]{text}[/red]"
+
+
+def _plain_text(text: str, *, mode: str) -> str:
+    return html.escape(text) if mode == "html" else text
+
+
+def _highlight_chars_red(original: str, revised: str, *, mode: str) -> str:
+    matcher = difflib.SequenceMatcher(a=original, b=revised)
+    parts: list[str] = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            parts.append(_plain_text(revised[j1:j2], mode=mode))
+        elif tag == "insert":
+            parts.append(_mark_red(revised[j1:j2], mode=mode))
+        elif tag == "replace":
+            parts.append(_mark_red(revised[j1:j2], mode=mode))
+        # delete: omit from display (최종본 기준)
+    return "".join(parts)
+
+
+def _highlight_lines_red(original: str, revised: str, *, mode: str) -> str:
+    original_lines = original.splitlines()
+    revised_lines = revised.splitlines()
+    matcher = difflib.SequenceMatcher(a=original_lines, b=revised_lines)
+    parts: list[str] = []
+    sep = "<br>\n" if mode == "html" else "\n"
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for line in revised_lines[j1:j2]:
+                parts.append(_plain_text(line, mode=mode))
+        elif tag in {"insert", "replace"}:
+            old = original_lines[i1:i2]
+            new = revised_lines[j1:j2]
+            width = max(len(old), len(new))
+            for offset in range(width):
+                left = old[offset] if offset < len(old) else ""
+                right = new[offset] if offset < len(new) else ""
+                if left and right:
+                    parts.append(_highlight_chars_red(left, right, mode=mode))
+                elif right:
+                    parts.append(_mark_red(right, mode=mode))
+        # delete omitted
+    return sep.join(parts)

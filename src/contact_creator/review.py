@@ -6,25 +6,28 @@ from dataclasses import dataclass, field
 
 from google import genai
 
-from contact_creator.diff_utils import highlight_changes
+from contact_creator.diff_utils import highlight_changes, highlight_changes_red
 
 
 REVIEW_PROMPT = """당신은 한국어 비즈니스 메일 교정 전문가입니다.
-아래 메일 제목과 본문의 문법, 맞춤법, 문맥, 어색한 표현만 교정하세요.
+아래 메일 제목과 본문, 채널명, 공란(vars)의 문법, 맞춤법, 문맥, 어색한 표현만 교정하세요.
 
 규칙:
 - 의미와 제안 내용은 유지하세요.
 - 과한 문체 변경은 하지 마세요.
 - 사실 관계를 새로 지어내지 마세요.
+- revised_vars에는 입력으로 받은 공란 키만 포함하세요.
 - 반드시 JSON만 출력하세요. 마크다운 코드블록 금지.
 
 JSON 스키마:
 {
   "revised_subject": "교정된 제목",
   "revised_body": "교정된 본문",
+  "revised_channel_title": "교정된 채널명",
+  "revised_vars": {"변수명": "교정된 값"},
   "changes": [
     {
-      "field": "subject|body",
+      "field": "subject|body|channel_title|변수명",
       "original": "원문 일부",
       "revised": "수정문 일부",
       "reason": "짧은 이유"
@@ -48,6 +51,8 @@ class MailReviewResult:
     original_body: str
     revised_subject: str
     revised_body: str
+    revised_channel_title: str = ""
+    revised_vars: dict[str, str] = field(default_factory=dict)
     changes: list[ReviewChange] = field(default_factory=list)
     model: str = ""
 
@@ -57,6 +62,7 @@ class MailReviewResult:
             self.original_subject != self.revised_subject
             or self.original_body != self.revised_body
             or bool(self.changes)
+            or bool(self.revised_vars)
         )
 
 
@@ -65,9 +71,19 @@ class GeminiMailReviewer:
         self.model = model
         self._client = genai.Client(api_key=api_key)
 
-    def review(self, subject: str, body: str) -> MailReviewResult:
+    def review(
+        self,
+        subject: str,
+        body: str,
+        *,
+        channel_title: str = "",
+        vars_map: dict[str, str] | None = None,
+    ) -> MailReviewResult:
+        vars_map = vars_map or {}
         prompt = (
             f"{REVIEW_PROMPT}\n\n"
+            f"[채널명]\n{channel_title}\n\n"
+            f"[공란 vars]\n{json.dumps(vars_map, ensure_ascii=False)}\n\n"
             f"[제목]\n{subject}\n\n"
             f"[본문]\n{body}\n"
         )
@@ -88,11 +104,20 @@ class GeminiMailReviewer:
         ]
         revised_subject = str(payload.get("revised_subject") or subject).strip()
         revised_body = str(payload.get("revised_body") or body).strip()
+        revised_channel_title = str(
+            payload.get("revised_channel_title") or channel_title
+        ).strip()
+        raw_vars = payload.get("revised_vars") or {}
+        revised_vars: dict[str, str] = {}
+        if isinstance(raw_vars, dict):
+            revised_vars = {str(k): str(v) for k, v in raw_vars.items()}
         return MailReviewResult(
             original_subject=subject,
             original_body=body,
             revised_subject=revised_subject,
             revised_body=revised_body,
+            revised_channel_title=revised_channel_title,
+            revised_vars=revised_vars,
             changes=changes,
             model=self.model,
         )
@@ -124,20 +149,20 @@ def format_review_for_console(result: MailReviewResult) -> str:
 
 
 def format_review_html(result: MailReviewResult) -> str:
-    """HTML 미리보기용: 수정 구간을 색으로 표시."""
-    subject_html = highlight_changes(
+    """HTML 미리보기용: 수정 구간을 붉은색으로 표시."""
+    subject_html = highlight_changes_red(
         result.original_subject, result.revised_subject, mode="html"
     )
-    body_html = highlight_changes(
+    body_html = highlight_changes_red(
         result.original_body, result.revised_body, mode="html"
     )
     change_rows = "".join(
         (
             "<li><b>"
             f"{_escape_html(change.field)}</b>: "
-            f"<span style='color:#b91c1c;text-decoration:line-through'>"
+            f"<span style='color:#9ca3af;text-decoration:line-through'>"
             f"{_escape_html(change.original)}</span> → "
-            f"<span style='color:#15803d;font-weight:600'>"
+            f"<span style='color:#dc2626;font-weight:600'>"
             f"{_escape_html(change.revised)}</span>"
             f"{(' — ' + _escape_html(change.reason)) if change.reason else ''}"
             "</li>"
@@ -149,8 +174,6 @@ def format_review_html(result: MailReviewResult) -> str:
 <style>
 body {{ font-family: Pretendard, Apple SD Gothic Neo, sans-serif; line-height:1.6; padding:24px; }}
 .card {{ border:1px solid #e5e7eb; border-radius:12px; padding:16px; margin-bottom:16px; }}
-.ins {{ background:#dcfce7; color:#166534; }}
-.del {{ background:#fee2e2; color:#991b1b; text-decoration:line-through; }}
 </style></head><body>
 <h1>메일 검수 미리보기</h1>
 <div class="card"><h2>제목</h2><div>{subject_html}</div></div>
