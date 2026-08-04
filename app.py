@@ -304,41 +304,24 @@ def _render_inline_template(
                 _polish_html_block(var_name)
             else:
                 filled = str(context.get(var_name, ""))
-                polish_map: dict = st.session_state.get("polish_field_html") or {}
-                marked = polish_map.get(var_name)
-                if marked:
-                    st.markdown(
-                        f"<div style='white-space:pre-wrap;line-height:1.55;"
-                        f"font-weight:600;margin:0.15rem 0;'>{marked}</div>",
-                        unsafe_allow_html=True,
-                    )
-                else:
-                    st.markdown(
-                        f"<div style='white-space:pre-wrap;line-height:1.55;"
-                        f"font-weight:600;color:#111827;margin:0.15rem 0;'>"
-                        f"{html.escape(filled)}</div>",
-                        unsafe_allow_html=True,
-                    )
+                st.markdown(
+                    f"<div style='white-space:pre-wrap;line-height:1.55;"
+                    f"font-weight:600;color:#111827;margin:0.15rem 0;'>"
+                    f"{html.escape(filled)}</div>",
+                    unsafe_allow_html=True,
+                )
 
 
 def _apply_pending_polish() -> None:
-    """위젯 생성 전에 다듬기 결과를 session_state에 반영한다."""
+    """위젯 생성 전에 다듬기 결과(공란 값)를 session_state에 반영한다."""
     pending = st.session_state.pop("_pending_polish", None)
     if not pending:
         return
-    if "compose_channel_title" in pending:
-        st.session_state.compose_channel_title = pending["compose_channel_title"]
     for var_name, value in (pending.get("vars") or {}).items():
         st.session_state[_var_widget_key(var_name)] = value
         st.session_state.compose_vars[var_name] = value
     if "polish_field_html" in pending:
         st.session_state.polish_field_html = pending["polish_field_html"]
-    if "draft_subject" in pending:
-        st.session_state.draft_subject = pending["draft_subject"]
-        st.session_state.reviewed_subject = pending["draft_subject"]
-    if "draft_body" in pending:
-        st.session_state.draft_body = pending["draft_body"]
-        st.session_state.reviewed_body = pending["draft_body"]
     st.session_state._polish_flash = True
 
 
@@ -346,7 +329,7 @@ def page_compose() -> None:
     st.header("메일 작성 · 검토 · 발송")
     _apply_pending_polish()
     if st.session_state.pop("_polish_flash", False):
-        st.success("다듬기 완료. 변경된 텍스트는 붉은색으로 표시됩니다.")
+        st.success("다듬기 완료. 변경된 공란은 붉은색으로 표시됩니다.")
 
     channel: ChannelCandidate | None = st.session_state.selected_channel
     if channel is None:
@@ -380,7 +363,6 @@ def page_compose() -> None:
             placeholder="채널명",
             help="기본값은 콘텐츠 검색에서 가져온 채널명입니다.",
         )
-    _polish_html_block("channel_title")
 
     catalog = load_catalog(CATALOG_PATH)
     subject_options = {f"{s.name} ({s.id})": s for s in catalog.subjects}
@@ -409,10 +391,10 @@ def page_compose() -> None:
     body_tpl = catalog.read_text(body_spec)
     vars_input: dict[str, str] = {}
 
-    st.subheader("미리보기 · 공란 입력")
+    st.subheader("메일 제목 및 내용 입력")
     st.caption(
-        "템플릿 미리보기 안에 공란(var) edit box가 표시됩니다. "
-        "「다듬기」로 교정된 구간은 붉은색으로 표시되며, 이후 수정해도 표시가 유지됩니다."
+        "템플릿 안에 공란(var) 입력란이 표시됩니다. "
+        "「다듬기」는 사용자가 입력한 공란만 교정하며, 변경된 구간은 붉은색으로 표시됩니다."
     )
 
     _render_inline_template(
@@ -449,16 +431,6 @@ def page_compose() -> None:
         st.error(f"템플릿 렌더 실패: {exc}")
         return
 
-    polish_map: dict = st.session_state.get("polish_field_html") or {}
-    if polish_map.get("__subject__") or polish_map.get("__body__"):
-        st.subheader("다듬기 결과 미리보기")
-        if polish_map.get("__subject__"):
-            st.markdown("**제목**")
-            _polish_html_block("__subject__")
-        if polish_map.get("__body__"):
-            st.markdown("**본문**")
-            _polish_html_block("__body__")
-
     st.divider()
     st.subheader("다듬기 · 발송")
 
@@ -482,7 +454,7 @@ def page_compose() -> None:
         polish_clicked = st.button(
             "다듬기",
             use_container_width=True,
-            help="제목·본문·채널명·공란 전체를 LLM이 검수해 오타·문맥을 자동 수정합니다.",
+            help="사용자가 입력한 공란 텍스트만 LLM이 검수해 오타·문맥을 자동 수정합니다.",
         )
     with action_cols[1]:
         send_clicked = st.button(
@@ -493,78 +465,49 @@ def page_compose() -> None:
         )
 
     if polish_clicked:
-        try:
-            reviewer = GeminiMailReviewer(
-                settings.require_gemini_key(), model=settings.gemini_model
-            )
-            with st.spinner("Gemini가 전체 내용을 다듬는 중..."):
-                result = reviewer.review(
-                    rendered_subject,
-                    rendered_body,
-                    channel_title=channel_title,
-                    vars_map=vars_input,
-                )
-
-            next_polish: dict[str, str] = dict(
-                st.session_state.get("polish_field_html") or {}
-            )
-            pending_vars: dict[str, str] = {}
-            pending_title = channel_title
-
-            revised_title = result.revised_channel_title or channel_title
-            if revised_title != channel_title:
-                next_polish["channel_title"] = highlight_changes_red(
-                    channel_title, revised_title
-                )
-                pending_title = revised_title
-
-            for var_name, old_value in vars_input.items():
-                new_value = result.revised_vars.get(var_name, old_value)
-                if new_value != old_value:
-                    next_polish[var_name] = highlight_changes_red(old_value, new_value)
-                    pending_vars[var_name] = new_value
-
-            for change in result.changes:
-                field = change.field
-                if field in blank_keys and field not in pending_vars:
-                    old_value = vars_input.get(field, change.original)
-                    new_value = change.revised
-                    if new_value and new_value != old_value:
-                        next_polish[field] = highlight_changes_red(old_value, new_value)
-                        pending_vars[field] = new_value
-
-            polished_context = dict(context)
-            polished_context["channel_title"] = pending_title
-            polished_vars = dict(vars_input)
-            polished_vars.update(pending_vars)
-            polished_context.update(polished_vars)
+        filled_vars = {
+            key: value
+            for key, value in vars_input.items()
+            if str(value).strip()
+        }
+        if not filled_vars:
+            st.warning("다듬을 공란 입력이 없습니다. 공란을 입력한 뒤 다시 시도하세요.")
+        else:
             try:
-                after_subject = render_template(subject_tpl, polished_context)
-                after_body = render_template(body_tpl, polished_context)
-            except Exception:  # noqa: BLE001
-                after_subject = result.revised_subject
-                after_body = result.revised_body
+                reviewer = GeminiMailReviewer(
+                    settings.require_gemini_key(), model=settings.gemini_model
+                )
+                with st.spinner("Gemini가 공란 입력을 다듬는 중..."):
+                    revised_vars = reviewer.polish_blanks(filled_vars)
 
-            display_subject = result.revised_subject or after_subject
-            display_body = result.revised_body or after_body
-            next_polish["__subject__"] = highlight_changes_red(
-                rendered_subject, display_subject
-            )
-            next_polish["__body__"] = highlight_changes_red(
-                rendered_body, display_body
-            )
+                next_polish: dict[str, str] = {
+                    key: value
+                    for key, value in (
+                        st.session_state.get("polish_field_html") or {}
+                    ).items()
+                    if not str(key).startswith("__")
+                    and key != "channel_title"
+                }
+                pending_vars: dict[str, str] = {}
 
-            # 위젯 키는 다음 렌더 시작 시(_apply_pending_polish)에 반영
-            st.session_state._pending_polish = {
-                "compose_channel_title": pending_title,
-                "vars": pending_vars,
-                "polish_field_html": next_polish,
-                "draft_subject": display_subject,
-                "draft_body": display_body,
-            }
-            st.rerun()
-        except Exception as exc:  # noqa: BLE001
-            st.error(f"다듬기 실패: {exc}")
+                for var_name, old_value in filled_vars.items():
+                    new_value = revised_vars.get(var_name, old_value)
+                    if new_value != old_value:
+                        next_polish[var_name] = highlight_changes_red(
+                            old_value, new_value
+                        )
+                        pending_vars[var_name] = new_value
+
+                st.session_state._pending_polish = {
+                    "vars": pending_vars,
+                    "polish_field_html": next_polish,
+                }
+                if not pending_vars:
+                    st.info("수정할 내용이 없습니다. 공란 입력이 이미 자연스럽습니다.")
+                else:
+                    st.rerun()
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"다듬기 실패: {exc}")
 
     if send_clicked:
         recipient = str(st.session_state.get("compose_recipient_email") or "").strip()

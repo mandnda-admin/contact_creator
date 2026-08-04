@@ -74,3 +74,24 @@ def test_format_review_html_contains_colors():
     html = format_review_html(result)
     assert "#dc2626" in html
     assert "제안을 드립니다" in html
+
+
+def test_polish_blanks_prompt_parses_revised_vars(monkeypatch):
+    from contact_creator.review import GeminiMailReviewer
+
+    class FakeResponse:
+        text = '{"revised_vars": {"title_blank1": "래플 캠페인"}, "changes": []}'
+
+    class FakeModels:
+        def generate_content(self, **_kwargs):
+            return FakeResponse()
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            self.models = FakeModels()
+
+    monkeypatch.setattr("contact_creator.review.genai.Client", FakeClient)
+    reviewer = GeminiMailReviewer("fake-key")
+    revised = reviewer.polish_blanks({"title_blank1": "래플  캠페인"})
+    assert revised["title_blank1"] == "래플 캠페인"
+    assert reviewer.polish_blanks({}) == {}

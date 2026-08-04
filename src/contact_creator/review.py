@@ -36,6 +36,32 @@ JSON 스키마:
 }
 """
 
+POLISH_BLANKS_PROMPT = """당신은 한국어 비즈니스 메일 교정 전문가입니다.
+아래는 메일 템플릿의 사용자 입력 공란(vars)입니다.
+각 공란 값의 오타, 맞춤법, 문법, 문맥, 어색한 표현만 교정하세요.
+
+규칙:
+- 템플릿 고정 문구·제목·본문 전체·채널명은 다루지 마세요.
+- 의미와 제안 내용은 유지하세요.
+- 과한 문체 변경은 하지 마세요.
+- 사실 관계를 새로 지어내지 마세요.
+- revised_vars에는 입력으로 받은 키만 모두 포함하세요. 키가 빠지면 안 됩니다.
+- 반드시 JSON만 출력하세요. 마크다운 코드블록 금지.
+
+JSON 스키마:
+{
+  "revised_vars": {"변수명": "교정된 값"},
+  "changes": [
+    {
+      "field": "변수명",
+      "original": "원문 일부",
+      "revised": "수정문 일부",
+      "reason": "짧은 이유"
+    }
+  ]
+}
+"""
+
 
 @dataclass
 class ReviewChange:
@@ -121,6 +147,32 @@ class GeminiMailReviewer:
             changes=changes,
             model=self.model,
         )
+
+    def polish_blanks(self, vars_map: dict[str, str]) -> dict[str, str]:
+        """사용자가 입력한 공란(vars)만 교정한다. 템플릿 고정 문구는 건드리지 않는다."""
+        if not vars_map:
+            return {}
+        prompt = (
+            f"{POLISH_BLANKS_PROMPT}\n\n"
+            f"[공란 vars]\n{json.dumps(vars_map, ensure_ascii=False)}\n"
+        )
+        response = self._client.models.generate_content(
+            model=self.model,
+            contents=prompt,
+        )
+        payload = _parse_json_object(response.text or "")
+        raw_vars = payload.get("revised_vars") or {}
+        revised: dict[str, str] = {}
+        if isinstance(raw_vars, dict):
+            for key, original in vars_map.items():
+                if key in raw_vars:
+                    revised[key] = str(raw_vars[key])
+                else:
+                    revised[key] = original
+            # 알 수 없는 키는 무시
+        else:
+            revised = dict(vars_map)
+        return revised
 
 
 def format_review_for_console(result: MailReviewResult) -> str:
