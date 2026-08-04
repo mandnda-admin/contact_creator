@@ -11,6 +11,7 @@ YouTube에서 채널을 검색하고, 구독자 수·국가·키워드 등 조�
 5. **이메일 추출** — 채널 설명/브랜딩 텍스트에서 주소 파싱
 6. **발송** — Jinja 템플릿으로 개인화된 메일 작성 (기본값: dry-run)
 7. **Gmail + Mailsuite** — Gmail Draft 생성 후 Chrome Mailsuite로 추적/예약 발송
+8. **크리에이터 현황** — 발송 레코드 삭제, Notion DB 동기화
 
 ## 준비물
 
@@ -19,6 +20,7 @@ YouTube에서 채널을 검색하고, 구독자 수·국가·키워드 등 조�
 - (영상 요약 시) [Gemini API 키](https://aistudio.google.com/apikey) — YouTube 키와 **별개**
 - (SMTP 발송 시) SMTP 계정 — Gmail이면 [앱 비밀번호](https://myaccount.google.com/apppasswords) 권장
 - (Mailsuite 경로) Gmail API OAuth Desktop 클라이언트 + Chrome Mailsuite 확장
+- (Notion 동기화) Notion Internal Integration 토큰 + 대상 페이지 Connections
 
 ## 웹 GUI (Streamlit)
 
@@ -34,9 +36,17 @@ streamlit run app.py
 
 1. **콘텐츠 검색** — 키워드 검색 → 영상 선택 → Gemini 요약 → 메일 작성하기  
 2. **메일 작성/발송** — 수신 메일·채널명 수정 → 제목/내용 입력 → 다듬기 → **Gmail+Mailsuite 발송(기본)**  
-3. **크리에이터 현황** — 발송 목록 조회 → 선택 후 추가 메일 작성 (Flow 2)
+3. **크리에이터 현황** — 발송 목록 조회/삭제 · Notion 동기화 · 추가 메일 작성 (Flow 2)
 
-`.env`(YouTube/Gemini/Gmail OAuth)가 필요합니다. SMTP 직접 발송은 현재 비활성화되어 있습니다.
+`.env`(YouTube/Gemini/Gmail OAuth/Notion)가 필요합니다. SMTP 직접 발송은 현재 비활성화되어 있습니다.
+
+### Notion 동기화
+
+1. [My Integrations](https://www.notion.so/my-integrations)에서 Internal Integration 생성 후 토큰을 `.env`의 `NOTION_TOKEN`에 설정  
+2. 대상 페이지에서 **Connections**로 해당 Integration 연결  
+3. GUI의 **Notion에 동기화** 또는 `contact-creator sync-notion`  
+4. 기본 페이지 ID: `NOTION_CREATORS_PAGE_ID=3b287a630d45808d8d87d452bd0fa6b9`  
+   (페이지 하위에 `크리에이터 발송 현황 (Contact Creator)` DB를 찾거나 생성)
 
 ## 설치
 

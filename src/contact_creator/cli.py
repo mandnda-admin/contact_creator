@@ -935,6 +935,41 @@ def gmail_auth(
     )
 
 
+@app.command("sync-notion")
+def sync_notion(
+    creators_file: Path = typer.Option(Path("data/creators.csv"), "--creators"),
+    creator_mails_file: Path = typer.Option(
+        Path("data/creator_mails.csv"), "--creator-mails"
+    ),
+) -> None:
+    """크리에이터 발송 현황을 Notion DB에 동기화한다."""
+    settings = get_settings()
+    from contact_creator.notion_sync import CreatorNotionSync
+
+    store = CreatorStore(creators_file, creator_mails_file)
+    try:
+        syncer = CreatorNotionSync(
+            token=settings.require_notion_token(),
+            page_id=settings.notion_creators_page_id,
+            database_id=settings.notion_creators_database_id or None,
+        )
+        result = syncer.sync_creators(store)
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[red]Notion 동기화 실패:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        Panel(
+            f"created={result.created}\n"
+            f"updated={result.updated}\n"
+            f"archived={result.archived}\n"
+            f"database={result.database_id}\n"
+            f"url={result.page_url}",
+            title="Notion sync",
+        )
+    )
+
+
 @app.command("schedule-preview")
 def schedule_preview(
     when: Optional[str] = typer.Option(

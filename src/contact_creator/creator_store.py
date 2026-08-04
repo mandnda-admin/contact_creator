@@ -186,6 +186,43 @@ class CreatorStore:
             return 0
         return max(mail.index for mail in mails) + 1
 
+    def delete_creators(self, emails: list[str]) -> int:
+        """선택한 이메일 크리에이터와 해당 메일 이력을 삭제한다."""
+        targets = {email.lower() for email in emails if email}
+        if not targets:
+            return 0
+        creators = self.load_creators()
+        remaining = [c for c in creators if c.email.lower() not in targets]
+        removed = len(creators) - len(remaining)
+        if removed == 0:
+            return 0
+        self._write_creators(remaining)
+
+        all_mails = self.load_mails()
+        kept_mails = [m for m in all_mails if m.email.lower() not in targets]
+        self._write_mails(kept_mails)
+        return removed
+
+    def _write_mails(self, mails: list[CreatorMailRecord]) -> None:
+        self.mails_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.mails_path.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=self.MAIL_FIELDS)
+            writer.writeheader()
+            for mail in mails:
+                writer.writerow(
+                    {
+                        "email": mail.email,
+                        "channel_id": mail.channel_id,
+                        "index": mail.index,
+                        "sent_at": mail.sent_at,
+                        "subject": mail.subject,
+                        "body_vars": json.dumps(mail.body_vars, ensure_ascii=False),
+                        "subject_template": mail.subject_template,
+                        "body_template": mail.body_template,
+                        "account_id": mail.account_id,
+                    }
+                )
+
     def _find_creator(
         self,
         creators: list[CreatorRecord],

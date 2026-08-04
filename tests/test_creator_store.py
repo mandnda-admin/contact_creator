@@ -48,3 +48,39 @@ def test_record_sent_mail_creates_creator_and_increments(tmp_path: Path):
     assert [m.index for m in mails] == [0, 1]
     assert mails[0].subject == "첫 메일"
     assert mails[1].body_vars["contents_blank1"] == "영상B"
+
+
+def test_delete_creators_removes_creator_and_mails(tmp_path: Path):
+    store = CreatorStore(tmp_path / "creators.csv", tmp_path / "mails.csv")
+    a = ChannelCandidate(
+        channel_id="a1",
+        title="채널A",
+        channel_url="https://youtube.com/@a",
+        emails=["a@example.com"],
+    )
+    b = ChannelCandidate(
+        channel_id="b1",
+        title="채널B",
+        channel_url="https://youtube.com/@b",
+        emails=["b@example.com"],
+    )
+    store.record_sent_mail(a, subject="A1", body_vars={"x": "1"})
+    store.record_sent_mail(b, subject="B1", body_vars={"x": "2"})
+    store.record_sent_mail(a, subject="A2", body_vars={"x": "3"})
+
+    removed = store.delete_creators(["a@example.com"])
+    assert removed == 1
+    creators = store.load_creators()
+    assert len(creators) == 1
+    assert creators[0].email == "b@example.com"
+    assert store.load_mails(email="a@example.com") == []
+    assert len(store.load_mails(email="b@example.com")) == 1
+
+
+def test_normalize_notion_id():
+    from contact_creator.notion_sync import normalize_notion_id
+
+    assert (
+        normalize_notion_id("3b287a630d45808d8d87d452bd0fa6b9")
+        == "3b287a63-0d45-808d-8d87-d452bd0fa6b9"
+    )

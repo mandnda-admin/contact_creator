@@ -44,6 +44,17 @@ class Settings(BaseSettings):
     )
     schedule_timezone: str = Field(default="Asia/Seoul", alias="SCHEDULE_TIMEZONE")
 
+    # Notion sync (크리에이터 발송 현황)
+    notion_token: str = Field(default="", alias="NOTION_TOKEN")
+    notion_creators_page_id: str = Field(
+        default="3b287a630d45808d8d87d452bd0fa6b9",
+        alias="NOTION_CREATORS_PAGE_ID",
+    )
+    notion_creators_database_id: str = Field(
+        default="",
+        alias="NOTION_CREATORS_DATABASE_ID",
+    )
+
     def require_youtube_key(self) -> str:
         if not self.youtube_api_key:
             raise ValueError(
@@ -73,6 +84,15 @@ class Settings(BaseSettings):
             raise ValueError(
                 "SMTP 설정이 부족합니다: " + ", ".join(missing)
             )
+
+    def require_notion_token(self) -> str:
+        if not self.notion_token:
+            raise ValueError(
+                "NOTION_TOKEN 이 없습니다. "
+                "https://www.notion.so/my-integrations 에서 Internal Integration을 "
+                "만들고 토큰을 .env에 넣은 뒤, Notion 페이지에 연결(Connections)하세요."
+            )
+        return self.notion_token
 
 
 @lru_cache(maxsize=1)

@@ -549,7 +549,8 @@ def page_compose() -> None:
                     run_browser=run_browser,
                     headed_fallback=headed_fallback,
                 )
-            st.success(f"Draft 생성: {pushed.draft.open_url}")
+            st.success("Gmail 초안이 생성되었습니다.")
+            st.markdown(f"[초안 열기 (로컬 Chrome)]({pushed.draft.open_url})")
             st.caption(format_schedule_ko(pushed.decision))
             ok = False
             if pushed.schedule is not None:
@@ -560,15 +561,21 @@ def page_compose() -> None:
                     ok = True
                 else:
                     st.warning(
-                        f"자동화 실패 ({pushed.schedule.status}): "
-                        f"{pushed.schedule.detail}"
+                        "Chrome 자동화는 실패했지만 초안은 이미 만들어졌습니다. "
+                        "아래 링크로 로컬 Chrome에서 열어 MailSuite로 예약하세요."
                     )
                     st.code(pushed.manual_hint)
             else:
-                st.info("Draft만 생성했습니다. 아래 가이드로 수동 예약하세요.")
+                st.info(
+                    "로컬 Chrome에서 초안을 연 뒤 "
+                    "Send ▼ → Mailsuite schedule send 로 예약하세요."
+                )
                 st.code(pushed.manual_hint)
 
-            if ok:
+            # Draft 생성만으로도 발송 준비 완료로 간주해 이력 저장
+            if ok or not run_browser or (
+                pushed.schedule is not None and pushed.schedule.status == "failed"
+            ):
                 store = CreatorStore(CREATORS_PATH, CREATOR_MAILS_PATH)
                 stored_vars = {
                     key: str(context.get(key, ""))
@@ -578,6 +585,11 @@ def page_compose() -> None:
                         | set(body_spec.blanks)
                     )
                 }
+                status_label = (
+                    pushed.schedule.status
+                    if pushed.schedule and pushed.schedule.status in {"scheduled", "sent"}
+                    else "draft"
+                )
                 creator, mail = store.record_sent_mail(
                     send_channel,
                     subject=rendered_subject,
@@ -586,15 +598,14 @@ def page_compose() -> None:
                     body_template=body_spec.id,
                     account_id="gmail-mailsuite",
                 )
-                st.session_state.last_send_status = (
-                    pushed.schedule.status if pushed.schedule else "draft"
-                )
+                st.session_state.last_send_status = status_label
                 st.success(
                     f"크리에이터 저장 "
                     f"(send_count={creator.send_count}, mail_index={mail.index})"
                 )
-                st.session_state.page = "creators"
-                st.rerun()
+                if ok:
+                    st.session_state.page = "creators"
+                    st.rerun()
         except Exception as exc:  # noqa: BLE001
             st.error(f"Gmail/Mailsuite 처리 실패: {exc}")
 
@@ -615,10 +626,38 @@ def page_compose() -> None:
 
 def page_creators() -> None:
     st.header("크리에이터 발송 현황")
-    st.caption("발송된 크리에이터를 선택해 추가 메일을 작성·발송할 수 있습니다. (Flow 2)")
+    st.caption(
+        "발송된 크리에이터를 선택해 추가 메일 작성·삭제하거나, Notion DB로 동기화할 수 있습니다."
+    )
 
     store = CreatorStore(CREATORS_PATH, CREATOR_MAILS_PATH)
     creators = store.load_creators()
+
+    sync_col, _ = st.columns([1, 3])
+    with sync_col:
+        sync_clicked = st.button("Notion에 동기화", use_container_width=True)
+
+    if sync_clicked:
+        try:
+            from contact_creator.notion_sync import CreatorNotionSync
+
+            settings = get_settings()
+            syncer = CreatorNotionSync(
+                token=settings.require_notion_token(),
+                page_id=settings.notion_creators_page_id,
+                database_id=settings.notion_creators_database_id or None,
+            )
+            with st.spinner("Notion DB에 발송 현황을 올리는 중..."):
+                result = syncer.sync_creators(store)
+            st.success(
+                f"Notion 동기화 완료 — 생성 {result.created} / 갱신 {result.updated} "
+                f"/ 보관 {result.archived}"
+            )
+            if result.page_url:
+                st.markdown(f"[Notion DB 열기]({result.page_url})")
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"Notion 동기화 실패: {exc}")
+
     if not creators:
         st.info("아직 저장된 크리에이터가 없습니다. 메일 발송 후 여기에 나타납니다.")
         return
@@ -636,6 +675,23 @@ def page_creators() -> None:
     ]
     st.dataframe(rows, use_container_width=True, hide_index=True)
 
+    st.subheader("레코드 삭제")
+    delete_labels = {
+        f"{c.channel_title} <{c.email}> (발송 {c.send_count})": c.email
+        for c in creators
+    }
+    selected_delete = st.multiselect(
+        "삭제할 크리에이터 선택",
+        options=list(delete_labels.keys()),
+        help="선택한 크리에이터와 해당 메일 이력이 CSV에서 삭제됩니다.",
+    )
+    if st.button("선택 항목 삭제", type="secondary", disabled=not selected_delete):
+        emails = [delete_labels[label] for label in selected_delete]
+        removed = store.delete_creators(emails)
+        st.success(f"{removed}개 크리에이터 레코드를 삭제했습니다.")
+        st.rerun()
+
+    st.divider()
     labels = [f"{c.channel_title} <{c.email}> (발송 {c.send_count})" for c in creators]
     picked = st.selectbox("크리에이터 선택", labels)
     creator = creators[labels.index(picked)]
