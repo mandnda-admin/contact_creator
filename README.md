@@ -10,13 +10,15 @@ YouTube에서 채널을 검색하고, 구독자 수·국가·키워드 등 조�
 4. **필터** — 구독자 수, 영상 수, 국가, 포함/제외 키워드, 이메일 유무
 5. **이메일 추출** — 채널 설명/브랜딩 텍스트에서 주소 파싱
 6. **발송** — Jinja 템플릿으로 개인화된 메일 작성 (기본값: dry-run)
+7. **Gmail + Mailsuite** — Gmail Draft 생성 후 Chrome Mailsuite로 추적/예약 발송
 
 ## 준비물
 
 - Python 3.11+
 - [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) API 키
 - (영상 요약 시) [Gemini API 키](https://aistudio.google.com/apikey) — YouTube 키와 **별개**
-- (실제 발송 시) SMTP 계정 — Gmail이면 [앱 비밀번호](https://myaccount.google.com/apppasswords) 권장
+- (SMTP 발송 시) SMTP 계정 — Gmail이면 [앱 비밀번호](https://myaccount.google.com/apppasswords) 권장
+- (Mailsuite 경로) Gmail API OAuth Desktop 클라이언트 + Chrome Mailsuite 확장
 
 ## 웹 GUI (Streamlit)
 
@@ -31,10 +33,10 @@ streamlit run app.py
 브라우저에서 열리면 사이드바 메뉴로 이동합니다.
 
 1. **콘텐츠 검색** — 키워드 검색 → 영상 선택 → Gemini 요약 → 메일 작성하기  
-2. **메일 작성/발송** — 수신 메일·채널명 수정 → 제목/내용 입력 → 다듬기(공란만, 붉은색 표시) → 발송  
+2. **메일 작성/발송** — 수신 메일·채널명 수정 → 제목/내용 입력 → 다듬기 → **Gmail+Mailsuite** 또는 SMTP 발송  
 3. **크리에이터 현황** — 발송 목록 조회 → 선택 후 추가 메일 작성 (Flow 2)
 
-`.env`(YouTube/Gemini)와 `accounts.yaml`(SMTP)이 필요합니다.
+`.env`(YouTube/Gemini/Gmail OAuth)와 (SMTP 사용 시) `accounts.yaml`이 필요합니다.
 
 ## 설치
 
@@ -42,12 +44,63 @@ streamlit run app.py
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
+# Mailsuite Chrome 자동화까지 쓰면:
+pip install -e ".[dev,mailsuite]" && playwright install chrome
 cp .env.example .env
 # .env에 YOUTUBE_API_KEY 등 입력
 ```
 
-## 사용법
+## Gmail Draft + Mailsuite 예약
 
+Mailsuite는 공개 예약 API가 없어, **Gmail 초안 생성(API) + Chrome 확장 UI 자동화**로 연동합니다.
+실제 발송·추적은 Mailsuite가 수행하며, 예약 메일은 Gmail의 **Mailsuite scheduled** 탭에 쌓입니다.
+
+### 예약 시각 규칙 (`Asia/Seoul`)
+
+| 현재 시각 | 동작 |
+|-----------|------|
+| 평일 15:00 이후 | 다음날 09:00 (토/일이면 월요일 09:00) |
+| 주말 | 가장 가까운 월요일 09:00 |
+| 평일 09:00 이전 | 오늘 09:00 |
+| 평일 09:00~15:00 | 즉시 추적 발송 (예약 없음) |
+
+### 설정
+
+1. Google Cloud에서 **Gmail API** 활성화 후 OAuth **Desktop** 클라이언트 JSON 다운로드  
+2. `credentials/gmail_client_secret.json` 으로 저장  
+3. 인증:
+
+```bash
+contact-creator gmail-auth
+```
+
+4. MailSuite가 설치된 Chrome을 디버깅 포트로 실행 (예시):
+
+```bash
+google-chrome --remote-debugging-port=9222 --user-data-dir="$HOME/.config/contact-creator-chrome"
+```
+
+### 사용
+
+```bash
+# 예약 시각만 미리보기
+contact-creator schedule-preview
+contact-creator schedule-preview --when 2026-08-07T16:00:00
+
+# 제목/본문을 바로 Gmail Draft + Mailsuite로
+contact-creator push-gmail \
+  --to creator@example.com \
+  --subject "협업 제안" \
+  --body-file output/draft.txt
+
+# Draft만 만들고 수동으로 Mailsuite 예약
+contact-creator push-gmail --to ... --subject ... --body ... --draft-only
+
+# compose 흐름에서 Mailsuite 경로 사용
+contact-creator compose ... --via mailsuite --real -y
+```
+
+자동화에 실패하면 Draft URL과 수동 예약 가이드(날짜/시간)를 출력합니다.
 ### 1) 채널 검색
 
 ```bash

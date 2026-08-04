@@ -24,6 +24,26 @@ class Settings(BaseSettings):
     smtp_from_name: str = Field(default="Contact Creator", alias="SMTP_FROM_NAME")
     dry_run: bool = Field(default=True, alias="DRY_RUN")
 
+    # Gmail Draft + Mailsuite
+    gmail_client_secrets: str = Field(
+        default="credentials/gmail_client_secret.json",
+        alias="GMAIL_CLIENT_SECRETS",
+    )
+    gmail_token_path: str = Field(
+        default="credentials/gmail_token.json",
+        alias="GMAIL_TOKEN_PATH",
+    )
+    gmail_account_index: int = Field(default=0, alias="GMAIL_ACCOUNT_INDEX")
+    mailsuite_cdp_url: str = Field(
+        default="http://127.0.0.1:9222",
+        alias="MAILSUITE_CDP_URL",
+    )
+    mailsuite_chrome_user_data_dir: str = Field(
+        default="",
+        alias="MAILSUITE_CHROME_USER_DATA_DIR",
+    )
+    schedule_timezone: str = Field(default="Asia/Seoul", alias="SCHEDULE_TIMEZONE")
+
     def require_youtube_key(self) -> str:
         if not self.youtube_api_key:
             raise ValueError(
