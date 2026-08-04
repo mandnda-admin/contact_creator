@@ -254,7 +254,8 @@ def _polish_html_block(field_key: str) -> None:
         return
     st.markdown(
         f"<div style='white-space:pre-wrap;line-height:1.5;margin:0.1rem 0 0.55rem;"
-        f"padding:0.4rem 0.55rem;border-left:3px solid #dc2626;background:#fff7f7;"
+        f"padding:0.45rem 0.65rem;border-left:3px solid #f87171;"
+        f"background:#111827;color:#e5e7eb;border-radius:6px;"
         f"font-size:0.92rem;'>{marked}</div>",
         unsafe_allow_html=True,
     )

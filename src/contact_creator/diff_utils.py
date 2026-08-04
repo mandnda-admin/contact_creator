@@ -95,7 +95,13 @@ def highlight_changes_red(
 ) -> str:
     """변경된(추가/교체된) 텍스트만 붉은색으로 강조한다. 삭제는 표시하지 않는다."""
     if original == revised:
-        return html.escape(revised) if mode == "html" else revised
+        if mode == "html":
+            return (
+                f'<span style="color:#e5e7eb">{html.escape(revised)}</span>'
+                if revised
+                else ""
+            )
+        return revised
 
     if "\n" in original or "\n" in revised:
         return _highlight_lines_red(original, revised, mode=mode)
@@ -107,14 +113,21 @@ def _mark_red(text: str, *, mode: str) -> str:
         return ""
     if mode == "html":
         return (
-            f'<span style="color:#dc2626;font-weight:600;background:#fef2f2">'
+            f'<span style="color:#fca5a5;font-weight:700;'
+            f'background:#7f1d1d;border-radius:3px;padding:0 2px">'
             f"{html.escape(text)}</span>"
         )
     return f"[red]{text}[/red]"
 
 
 def _plain_text(text: str, *, mode: str) -> str:
-    return html.escape(text) if mode == "html" else text
+    if mode == "html":
+        return (
+            f'<span style="color:#e5e7eb">{html.escape(text)}</span>'
+            if text
+            else ""
+        )
+    return text
 
 
 def _highlight_chars_red(original: str, revised: str, *, mode: str) -> str:
