@@ -885,15 +885,47 @@ def gmail_auth(
     token_path: Optional[Path] = typer.Option(
         None, "--token", help="저장할 token JSON 경로"
     ),
+    code: Optional[str] = typer.Option(
+        None,
+        "--code",
+        help="브라우저 로그인 후 받은 authorization code (또는 redirect URL 전체)",
+    ),
+    open_browser: bool = typer.Option(
+        False,
+        "--browser/--no-browser",
+        help="로컬 브라우저 자동 오픈 (Cloud Agent에서는 기본 비활성)",
+    ),
 ) -> None:
     """Gmail Draft API용 OAuth 로그인 (최초 1회)."""
     settings = get_settings()
-    from contact_creator.gmail_drafts import GmailDraftClient
+    from contact_creator.gmail_drafts import GmailDraftClient, ManualAuthRequired
 
     secrets = client_secrets or Path(settings.gmail_client_secrets)
     token = token_path or Path(settings.gmail_token_path)
     client = GmailDraftClient(client_secrets=secrets, token_path=token)
-    creds = client.authorize(open_browser=True)
+
+    try:
+        if code:
+            creds = client.complete_manual_auth(code)
+        else:
+            creds = client.authorize(open_browser=open_browser)
+    except ManualAuthRequired as exc:
+        console.print(
+            Panel(
+                "Cloud/원격 환경에서는 브라우저 로그인을 직접 열 수 없습니다.\n\n"
+                "1) 아래 URL을 로컬 브라우저에서 열어 Google 로그인·허용\n"
+                "2) 이동한 주소창 URL 전체(또는 code= 값)를 복사\n"
+                "3) 다음 명령으로 완료:\n"
+                "   contact-creator gmail-auth --code '여기에_붙여넣기'\n\n"
+                f"[인증 URL]\n{exc.auth_url}",
+                title="Gmail OAuth — 수동 인증",
+            )
+        )
+        raise typer.Exit(code=0) from None
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[red]gmail-auth 실패:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
     console.print(
         Panel(
             f"인증 완료\nclient_secrets={secrets}\ntoken={token}\n"
