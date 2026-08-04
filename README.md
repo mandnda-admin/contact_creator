@@ -18,6 +18,24 @@ YouTube에서 채널을 검색하고, 구독자 수·국가·키워드 등 조�
 - (영상 요약 시) [Gemini API 키](https://aistudio.google.com/apikey) — YouTube 키와 **별개**
 - (실제 발송 시) SMTP 계정 — Gmail이면 [앱 비밀번호](https://myaccount.google.com/apppasswords) 권장
 
+## 웹 GUI (Streamlit)
+
+CLI와 같은 모듈을 쓰는 웹 UI입니다.
+
+```bash
+source .venv/bin/activate
+pip install -e .
+streamlit run app.py
+```
+
+브라우저에서 열리면 사이드바 메뉴로 이동합니다.
+
+1. **콘텐츠 검색** — 키워드 검색 → 영상 선택 → Gemini 요약 → 메일 작성하기  
+2. **메일 작성/발송** — 템플릿·var 입력 → 초안 → 검토하기 → 수정 → 계정 선택 발송  
+3. **크리에이터 현황** — 발송 목록 조회 → 선택 후 추가 메일 작성 (Flow 2)
+
+`.env`(YouTube/Gemini)와 `accounts.yaml`(SMTP)이 필요합니다.
+
 ## 설치
 
 ```bash
