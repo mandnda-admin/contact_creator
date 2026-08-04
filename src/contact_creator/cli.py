@@ -964,6 +964,7 @@ def sync_notion(
             f"updated={result.updated}\n"
             f"archived={result.archived}\n"
             f"database={result.database_id}\n"
+            f"data_source={result.data_source_id}\n"
             f"url={result.page_url}",
             title="Notion sync",
         )
