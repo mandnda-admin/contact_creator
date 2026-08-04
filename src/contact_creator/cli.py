@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -12,6 +13,7 @@ from rich.table import Table
 
 from contact_creator.accounts import load_accounts
 from contact_creator.config import get_settings
+from contact_creator.creator_store import CreatorStore
 from contact_creator.filters import apply_content_filters, apply_filters
 from contact_creator.mailer import (
     DEFAULT_BODY,
@@ -557,6 +559,14 @@ def compose(
         None, "--save-draft", help="최종 제목/본문 텍스트 저장"
     ),
     log_file: Path = typer.Option(Path("output/send_log.csv"), "--log"),
+    creators_file: Path = typer.Option(
+        Path("data/creators.csv"), "--creators", help="크리에이터 CSV"
+    ),
+    creator_mails_file: Path = typer.Option(
+        Path("data/creator_mails.csv"),
+        "--creator-mails",
+        help="크리에이터 메일 이력 CSV",
+    ),
 ) -> None:
     """템플릿 선택 → 공란 채우기 → (LLM 검수) → 계정 선택 발송."""
     settings = get_settings()
@@ -679,6 +689,89 @@ def compose(
         f"[green]완료[/green] status={send_result.status} "
         f"to={send_result.email} detail={send_result.detail}"
     )
+
+    if send_result.status == "sent":
+        store = CreatorStore(creators_file, creator_mails_file)
+        # 사용자 입력 var + 템플릿에 쓰인 주요 컨텍스트만 저장
+        stored_vars = {
+            key: str(context.get(key, ""))
+            for key in sorted(
+                set(user_vars)
+                | set(subject_spec.blanks)
+                | set(body_spec.blanks)
+            )
+        }
+        creator, mail = store.record_sent_mail(
+            channel,
+            subject=final_subject,
+            body_vars=stored_vars,
+            subject_template=subject_id,
+            body_template=body_id,
+            account_id=account.id if account else "default",
+        )
+        console.print(
+            f"[green]크리에이터 저장:[/green] {creator.channel_title} "
+            f"(send_count={creator.send_count}, mail_index={mail.index}) → "
+            f"{creators_file}"
+        )
+
+
+@app.command("list-creators")
+def list_creators(
+    creators_file: Path = typer.Option(Path("data/creators.csv"), "--creators"),
+    creator_mails_file: Path = typer.Option(
+        Path("data/creator_mails.csv"), "--creator-mails"
+    ),
+    email: Optional[str] = typer.Option(
+        None, "--email", help="특정 이메일 크리에이터의 메일 이력까지 표시"
+    ),
+) -> None:
+    """저장된 크리에이터 목록과 (선택) 메일 발송 이력을 보여줍니다."""
+    store = CreatorStore(creators_file, creator_mails_file)
+    creators = store.load_creators()
+    if not creators:
+        console.print("[yellow]저장된 크리에이터가 없습니다.[/yellow]")
+        raise typer.Exit(code=0)
+
+    table = Table(title=f"크리에이터 {len(creators)}명 — {creators_file}")
+    table.add_column("채널명")
+    table.add_column("이메일")
+    table.add_column("발송수", justify="right")
+    table.add_column("채널 URL")
+    table.add_column("최근 업데이트")
+    filtered = creators
+    if email:
+        filtered = [c for c in creators if c.email.lower() == email.lower()]
+        if not filtered:
+            console.print(f"[yellow]이메일 없음:[/yellow] {email}")
+            raise typer.Exit(code=1)
+    for creator in filtered:
+        table.add_row(
+            creator.channel_title,
+            creator.email,
+            str(creator.send_count),
+            creator.channel_url,
+            creator.updated_at or "-",
+        )
+    console.print(table)
+
+    if email:
+        mails = store.load_mails(email=email)
+        mail_table = Table(title=f"메일 이력 — {email}")
+        mail_table.add_column("#", justify="right")
+        mail_table.add_column("발송시각")
+        mail_table.add_column("제목")
+        mail_table.add_column("body vars")
+        mail_table.add_column("템플릿")
+        for mail in mails:
+            mail_table.add_row(
+                str(mail.index),
+                mail.sent_at,
+                mail.subject[:40],
+                json.dumps(mail.body_vars, ensure_ascii=False),
+                f"{mail.subject_template}/{mail.body_template}",
+            )
+        console.print(mail_table)
 
 
 @app.command("send")

@@ -19,19 +19,17 @@ def test_parse_vars():
 
 def test_load_catalog_and_render():
     catalog = load_catalog(Path("templates/catalog.yaml"))
-    subject = catalog.get_subject("product_review")
+    subject = catalog.get_subject("benefit_add")
     text = catalog.read_text(subject)
     rendered = render_template(
         text,
         {
-            "brand_name": "든다",
-            "product_name": "액션피규어",
             "channel_title": "특촬특급",
+            "title_blank1": "래플 캠페인",
         },
     )
-    assert "든다" in rendered
-    assert "액션피규어" in rendered
     assert "특촬특급" in rendered
+    assert "래플 캠페인" in rendered
 
 
 def test_highlight_changes_rich_and_html():

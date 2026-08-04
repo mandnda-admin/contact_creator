@@ -129,6 +129,13 @@ contact-creator compose \
 - 검수 하이라이트 HTML: `output/mail_review_preview.html` (삭제=빨강, 추가=초록)
 - `--keep-original`이면 검수 표시만 하고 원문 발송
 - `--real --yes`로 실제 발송
+- 실제 발송(`status=sent`) 시 크리에이터가 `data/creators.csv`에 생성/갱신되고,
+  각 메일 이력은 `data/creator_mails.csv`에 쌓입니다.
+
+```bash
+contact-creator list-creators
+contact-creator list-creators --email zez4shy@mandnda.io
+```
 
 ### 2) 메일 미리보기
 
