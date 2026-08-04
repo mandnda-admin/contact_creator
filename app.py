@@ -13,11 +13,11 @@ from pathlib import Path
 
 import streamlit as st
 
-from contact_creator.accounts import load_accounts
+# from contact_creator.accounts import load_accounts  # SMTP 경로 재활성화 시 사용
+# from contact_creator.mailer import Mailer  # SMTP 직접 발송 비활성화
 from contact_creator.config import get_settings
 from contact_creator.creator_store import CreatorStore
 from contact_creator.filters import apply_content_filters
-from contact_creator.mailer import Mailer
 from contact_creator.models import (
     ChannelCandidate,
     ChannelContentMatch,
@@ -34,7 +34,7 @@ from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent
 CATALOG_PATH = ROOT / "templates" / "catalog.yaml"
-ACCOUNTS_PATH = ROOT / "accounts.yaml"
+# ACCOUNTS_PATH = ROOT / "accounts.yaml"  # SMTP 경로 재활성화 시 사용
 CREATORS_PATH = ROOT / "data" / "creators.csv"
 CREATOR_MAILS_PATH = ROOT / "data" / "creator_mails.csv"
 
@@ -436,48 +436,25 @@ def page_compose() -> None:
     st.divider()
     st.subheader("다듬기 · 발송")
 
-    send_via = st.radio(
-        "발송 경로",
-        options=["mailsuite", "smtp"],
-        format_func=lambda x: {
-            "mailsuite": "Gmail 초안 + Mailsuite 예약/추적",
-            "smtp": "SMTP 직접 발송",
-        }[x],
-        horizontal=True,
-        index=0,
-    )
+    # 기본 발송 경로: Gmail Draft + Mailsuite
+    # SMTP 직접 발송은 당분간 비활성화
+    # send_via = st.radio(... smtp ...)
 
-    account_id = None
-    account = None
-    if send_via == "smtp":
-        if ACCOUNTS_PATH.exists():
-            book = load_accounts(ACCOUNTS_PATH)
-            account_labels = {
-                f"{a.label or a.id} <{a.from_email}>": a for a in book.accounts
-            }
-            picked = st.selectbox("발송 계정", list(account_labels.keys()))
-            account = account_labels[picked]
-            account_id = account.id
-        else:
-            st.warning("accounts.yaml 이 없습니다. .env 기본 SMTP로 발송을 시도합니다.")
-        dry_run = st.checkbox("Dry-run (실제 발송 안 함)", value=False)
-    else:
-        decision = decide_send_schedule(tz=ZoneInfo(settings.schedule_timezone))
-        st.info(f"예약 규칙: {format_schedule_ko(decision)}")
-        st.caption(
-            "Gmail Draft를 만든 뒤, MailSuite가 설치된 Chrome에서 예약/발송합니다. "
-            "예약된 메일은 Gmail의 「Mailsuite scheduled」 탭에서 확인할 수 있습니다."
-        )
-        run_browser = st.checkbox(
-            "Chrome 자동화로 Mailsuite 예약까지 실행",
-            value=True,
-            help="꺼 두면 Draft만 만들고 수동 가이드를 표시합니다.",
-        )
-        headed_fallback = st.checkbox(
-            "CDP 실패 시 headed Chrome fallback",
-            value=False,
-        )
-        dry_run = False
+    decision = decide_send_schedule(tz=ZoneInfo(settings.schedule_timezone))
+    st.info(f"예약 규칙: {format_schedule_ko(decision)}")
+    st.caption(
+        "기본 발송: Gmail Draft → MailSuite 예약/추적. "
+        "예약된 메일은 Gmail의 「Mailsuite scheduled」 탭에서 확인할 수 있습니다."
+    )
+    run_browser = st.checkbox(
+        "Chrome 자동화로 Mailsuite 예약까지 실행",
+        value=True,
+        help="꺼 두면 Draft만 만들고 수동 가이드를 표시합니다.",
+    )
+    headed_fallback = st.checkbox(
+        "CDP 실패 시 headed Chrome fallback",
+        value=False,
+    )
 
     action_cols = st.columns([1, 1, 3])
     with action_cols[0]:
@@ -488,7 +465,7 @@ def page_compose() -> None:
         )
     with action_cols[1]:
         send_clicked = st.button(
-            "발송" if send_via == "smtp" else "Gmail로 보내기",
+            "Gmail로 보내기",
             type="primary",
             use_container_width=True,
             disabled=bool(missing),
@@ -552,78 +529,39 @@ def page_compose() -> None:
             }
         )
 
-        if send_via == "mailsuite":
-            try:
-                from contact_creator.push_gmail import push_to_gmail_mailsuite
-
-                with st.spinner("Gmail 초안 생성 및 Mailsuite 처리 중..."):
-                    pushed = push_to_gmail_mailsuite(
-                        to_email=recipient,
-                        subject=rendered_subject,
-                        body=rendered_body,
-                        settings=settings,
-                        run_browser=run_browser,
-                        headed_fallback=headed_fallback,
-                    )
-                st.success(f"Draft 생성: {pushed.draft.open_url}")
-                st.caption(format_schedule_ko(pushed.decision))
-                ok = False
-                if pushed.schedule is not None:
-                    if pushed.schedule.status in {"scheduled", "sent"}:
-                        st.success(
-                            f"Mailsuite {pushed.schedule.status}: {pushed.schedule.detail}"
-                        )
-                        ok = True
-                    else:
-                        st.warning(
-                            f"자동화 실패 ({pushed.schedule.status}): "
-                            f"{pushed.schedule.detail}"
-                        )
-                        st.code(pushed.manual_hint)
-                else:
-                    st.info("Draft만 생성했습니다. 아래 가이드로 수동 예약하세요.")
-                    st.code(pushed.manual_hint)
-
-                if ok:
-                    store = CreatorStore(CREATORS_PATH, CREATOR_MAILS_PATH)
-                    stored_vars = {
-                        key: str(context.get(key, ""))
-                        for key in sorted(
-                            set(vars_input)
-                            | set(subject_spec.blanks)
-                            | set(body_spec.blanks)
-                        )
-                    }
-                    creator, mail = store.record_sent_mail(
-                        send_channel,
-                        subject=rendered_subject,
-                        body_vars=stored_vars,
-                        subject_template=subject_spec.id,
-                        body_template=body_spec.id,
-                        account_id="gmail-mailsuite",
-                    )
-                    st.session_state.last_send_status = pushed.schedule.status if pushed.schedule else "draft"
-                    st.success(
-                        f"크리에이터 저장 "
-                        f"(send_count={creator.send_count}, mail_index={mail.index})"
-                    )
-                    st.session_state.page = "creators"
-                    st.rerun()
-            except Exception as exc:  # noqa: BLE001
-                st.error(f"Gmail/Mailsuite 처리 실패: {exc}")
-            return
-
+        # --- Mailsuite 발송 (default) ---
         try:
-            mailer = Mailer(settings)
-            result = mailer.send_one(
-                send_channel,
-                subject=rendered_subject,
-                body=rendered_body,
-                dry_run=dry_run,
-                account=account,
-            )
-            st.session_state.last_send_status = result.status
-            if result.status == "sent":
+            from contact_creator.push_gmail import push_to_gmail_mailsuite
+
+            with st.spinner("Gmail 초안 생성 및 Mailsuite 처리 중..."):
+                pushed = push_to_gmail_mailsuite(
+                    to_email=recipient,
+                    subject=rendered_subject,
+                    body=rendered_body,
+                    settings=settings,
+                    run_browser=run_browser,
+                    headed_fallback=headed_fallback,
+                )
+            st.success(f"Draft 생성: {pushed.draft.open_url}")
+            st.caption(format_schedule_ko(pushed.decision))
+            ok = False
+            if pushed.schedule is not None:
+                if pushed.schedule.status in {"scheduled", "sent"}:
+                    st.success(
+                        f"Mailsuite {pushed.schedule.status}: {pushed.schedule.detail}"
+                    )
+                    ok = True
+                else:
+                    st.warning(
+                        f"자동화 실패 ({pushed.schedule.status}): "
+                        f"{pushed.schedule.detail}"
+                    )
+                    st.code(pushed.manual_hint)
+            else:
+                st.info("Draft만 생성했습니다. 아래 가이드로 수동 예약하세요.")
+                st.code(pushed.manual_hint)
+
+            if ok:
                 store = CreatorStore(CREATORS_PATH, CREATOR_MAILS_PATH)
                 stored_vars = {
                     key: str(context.get(key, ""))
@@ -639,20 +577,33 @@ def page_compose() -> None:
                     body_vars=stored_vars,
                     subject_template=subject_spec.id,
                     body_template=body_spec.id,
-                    account_id=account_id or "default",
+                    account_id="gmail-mailsuite",
+                )
+                st.session_state.last_send_status = (
+                    pushed.schedule.status if pushed.schedule else "draft"
                 )
                 st.success(
-                    f"발송 완료 · 크리에이터 저장 "
+                    f"크리에이터 저장 "
                     f"(send_count={creator.send_count}, mail_index={mail.index})"
                 )
                 st.session_state.page = "creators"
                 st.rerun()
-            elif result.status == "dry_run":
-                st.info(f"Dry-run 완료: {result.detail}")
-            else:
-                st.warning(f"상태: {result.status} / {result.detail}")
         except Exception as exc:  # noqa: BLE001
-            st.error(f"발송 실패: {exc}")
+            st.error(f"Gmail/Mailsuite 처리 실패: {exc}")
+
+        # --- SMTP 직접 발송 (비활성화) ---
+        # try:
+        #     mailer = Mailer(settings)
+        #     result = mailer.send_one(
+        #         send_channel,
+        #         subject=rendered_subject,
+        #         body=rendered_body,
+        #         dry_run=dry_run,
+        #         account=account,
+        #     )
+        #     ...
+        # except Exception as exc:
+        #     st.error(f"발송 실패: {exc}")
 
 
 def page_creators() -> None:

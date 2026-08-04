@@ -552,9 +552,9 @@ def compose(
         None, "--dry-run/--real", help="미리보기만 / 실제 발송"
     ),
     via: str = typer.Option(
-        "smtp",
+        "mailsuite",
         "--via",
-        help="발송 경로: smtp | mailsuite (Gmail Draft + Chrome Mailsuite)",
+        help="발송 경로 (기본: mailsuite). smtp는 현재 비활성화",
     ),
     browser: bool = typer.Option(
         True,
@@ -677,127 +677,73 @@ def compose(
         console.print(f"[green]초안 저장:[/green] {save_draft}")
 
     use_dry_run = settings.dry_run if dry_run is None else dry_run
-    via_mode = via.strip().lower()
-    if via_mode not in {"smtp", "mailsuite"}:
-        console.print("[red]--via 는 smtp 또는 mailsuite 만 가능합니다.[/red]")
+    via_mode = via.strip().lower() or "mailsuite"
+    if via_mode == "smtp":
+        console.print(
+            "[red]SMTP 직접 발송은 현재 비활성화되어 있습니다.[/red]\n"
+            "Gmail Draft + Mailsuite 경로를 사용하세요 "
+            "(기본값: --via mailsuite)."
+        )
+        raise typer.Exit(code=1)
+    if via_mode != "mailsuite":
+        console.print("[red]--via 는 현재 mailsuite 만 지원합니다.[/red]")
         raise typer.Exit(code=1)
 
-    mode = "DRY-RUN" if use_dry_run else f"REAL ({via_mode})"
+    mode = "DRY-RUN" if use_dry_run else "REAL (mailsuite)"
     console.print(f"[bold]발송 모드:[/bold] {mode}")
-    if via_mode == "smtp" and account:
-        console.print(
-            f"[bold]계정:[/bold] {account.id} — {account.from_name} <{account.from_email}>"
-        )
-    elif via_mode == "smtp" and not use_dry_run:
-        console.print("[yellow].env 기본 SMTP 계정으로 발송합니다.[/yellow]")
-    elif via_mode == "mailsuite":
-        from contact_creator.schedule_time import decide_send_schedule, format_schedule_ko
-        from zoneinfo import ZoneInfo
+    from contact_creator.schedule_time import decide_send_schedule, format_schedule_ko
+    from zoneinfo import ZoneInfo
 
-        decision = decide_send_schedule(tz=ZoneInfo(settings.schedule_timezone))
-        console.print(f"[bold]Mailsuite 일정:[/bold] {format_schedule_ko(decision)}")
+    decision = decide_send_schedule(tz=ZoneInfo(settings.schedule_timezone))
+    console.print(f"[bold]Mailsuite 일정:[/bold] {format_schedule_ko(decision)}")
 
     if not use_dry_run and not yes:
-        prompt = (
-            "Gmail 초안을 만들고 Mailsuite로 예약/발송할까요?"
-            if via_mode == "mailsuite"
-            else "이 내용으로 발송할까요?"
-        )
-        if not typer.confirm(prompt):
+        if not typer.confirm("Gmail 초안을 만들고 Mailsuite로 예약/발송할까요?"):
             console.print("취소되었습니다.")
             raise typer.Exit(code=0)
 
-    if via_mode == "mailsuite":
-        if use_dry_run:
-            from contact_creator.schedule_time import (
-                decide_send_schedule,
-                format_schedule_ko,
-            )
-            from zoneinfo import ZoneInfo
-
-            decision = decide_send_schedule(tz=ZoneInfo(settings.schedule_timezone))
-            console.print(
-                f"[green]DRY-RUN[/green] mailsuite 경로 — "
-                f"{format_schedule_ko(decision)}"
-            )
-            return
-
-        from contact_creator.push_gmail import push_to_gmail_mailsuite
-        from contact_creator.schedule_time import format_schedule_ko
-
-        try:
-            pushed = push_to_gmail_mailsuite(
-                to_email=channel.primary_email() or "",
-                subject=final_subject,
-                body=final_body,
-                settings=settings,
-                run_browser=browser,
-                headed_fallback=headed_fallback,
-            )
-        except Exception as exc:  # noqa: BLE001
-            console.print(f"[red]Mailsuite push 실패:[/red] {exc}")
-            raise typer.Exit(code=1) from exc
-
+    if use_dry_run:
         console.print(
-            f"[green]Draft 생성[/green] {pushed.draft.open_url}\n"
-            f"{format_schedule_ko(pushed.decision)}"
+            f"[green]DRY-RUN[/green] mailsuite 경로 — {format_schedule_ko(decision)}"
         )
-        ok = False
-        if pushed.schedule is not None:
-            console.print(
-                f"Mailsuite status={pushed.schedule.status} — {pushed.schedule.detail}"
-            )
-            ok = pushed.schedule.status in {"scheduled", "sent"}
-            if not ok:
-                console.print(Panel(pushed.manual_hint, title="수동 진행 가이드"))
-        else:
-            console.print(Panel(pushed.manual_hint, title="수동 진행 가이드"))
-
-        if ok:
-            store = CreatorStore(creators_file, creator_mails_file)
-            stored_vars = {
-                key: str(context.get(key, ""))
-                for key in sorted(
-                    set(user_vars) | set(subject_spec.blanks) | set(body_spec.blanks)
-                )
-            }
-            creator, mail = store.record_sent_mail(
-                channel,
-                subject=final_subject,
-                body_vars=stored_vars,
-                subject_template=subject_id,
-                body_template=body_id,
-                account_id="gmail-mailsuite",
-            )
-            console.print(
-                f"[green]크리에이터 저장:[/green] {creator.channel_title} "
-                f"(send_count={creator.send_count}, mail_index={mail.index})"
-            )
         return
 
-    mailer = Mailer(settings)
-    send_result = mailer.send_one(
-        channel,
-        subject=final_subject,
-        body=final_body,
-        dry_run=use_dry_run,
-        account=account,
-    )
-    append_send_log(log_file, [send_result])
-    console.print(
-        f"[green]완료[/green] status={send_result.status} "
-        f"to={send_result.email} detail={send_result.detail}"
-    )
+    from contact_creator.push_gmail import push_to_gmail_mailsuite
 
-    if send_result.status == "sent":
+    try:
+        pushed = push_to_gmail_mailsuite(
+            to_email=channel.primary_email() or "",
+            subject=final_subject,
+            body=final_body,
+            settings=settings,
+            run_browser=browser,
+            headed_fallback=headed_fallback,
+        )
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[red]Mailsuite push 실패:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        f"[green]Draft 생성[/green] {pushed.draft.open_url}\n"
+        f"{format_schedule_ko(pushed.decision)}"
+    )
+    ok = False
+    if pushed.schedule is not None:
+        console.print(
+            f"Mailsuite status={pushed.schedule.status} — {pushed.schedule.detail}"
+        )
+        ok = pushed.schedule.status in {"scheduled", "sent"}
+        if not ok:
+            console.print(Panel(pushed.manual_hint, title="수동 진행 가이드"))
+    else:
+        console.print(Panel(pushed.manual_hint, title="수동 진행 가이드"))
+
+    if ok:
         store = CreatorStore(creators_file, creator_mails_file)
-        # 사용자 입력 var + 템플릿에 쓰인 주요 컨텍스트만 저장
         stored_vars = {
             key: str(context.get(key, ""))
             for key in sorted(
-                set(user_vars)
-                | set(subject_spec.blanks)
-                | set(body_spec.blanks)
+                set(user_vars) | set(subject_spec.blanks) | set(body_spec.blanks)
             )
         }
         creator, mail = store.record_sent_mail(
@@ -806,13 +752,24 @@ def compose(
             body_vars=stored_vars,
             subject_template=subject_id,
             body_template=body_id,
-            account_id=account.id if account else "default",
+            account_id="gmail-mailsuite",
         )
         console.print(
             f"[green]크리에이터 저장:[/green] {creator.channel_title} "
-            f"(send_count={creator.send_count}, mail_index={mail.index}) → "
-            f"{creators_file}"
+            f"(send_count={creator.send_count}, mail_index={mail.index})"
         )
+
+    # --- SMTP 직접 발송 (비활성화) ---
+    # mailer = Mailer(settings)
+    # send_result = mailer.send_one(
+    #     channel,
+    #     subject=final_subject,
+    #     body=final_body,
+    #     dry_run=use_dry_run,
+    #     account=account,
+    # )
+    # append_send_log(log_file, [send_result])
+    # ...
 
 
 @app.command("list-creators")
@@ -903,62 +860,21 @@ def send(
     ),
 ) -> None:
     """검색 결과 CSV의 채널들에게 컨택 메일을 보냅니다. 기본은 dry-run입니다."""
-    settings = get_settings()
-    channels = read_channels_csv(input_csv)
-    channels = [c for c in channels if c.primary_email()]
-    if limit is not None:
-        channels = channels[:limit]
-
-    if not channels:
-        console.print("[yellow]이메일이 있는 채널이 없습니다.[/yellow]")
-        raise typer.Exit(code=1)
-
-    use_dry_run = settings.dry_run if dry_run is None else dry_run
-    mode = "DRY-RUN (실제 발송 안 함)" if use_dry_run else "REAL SEND"
-    console.print(f"[bold]모드:[/bold] {mode}")
-    console.print(f"대상: {len(channels)}명 / 입력: {input_csv}")
-
-    if not use_dry_run and not yes:
-        confirmed = typer.confirm("정말 실제 이메일을 발송할까요?")
-        if not confirmed:
-            console.print("취소되었습니다.")
-            raise typer.Exit(code=0)
-
-    mailer = Mailer(settings)
-    subject_template = load_template_file(subject_file, DEFAULT_SUBJECT)
-    body_template = load_template_file(body_file, DEFAULT_BODY)
-
-    # 미리보기 1건
-    sample_subject, sample_body = mailer.render(
-        channels[0],
-        subject_template=subject_template,
-        body_template=body_template,
-        brand_name=brand_name,
-        pitch=pitch,
-    )
-    console.rule("미리보기 (첫 번째 수신)")
-    console.print(f"[bold]To:[/bold] {channels[0].primary_email()}")
-    console.print(f"[bold]Subject:[/bold] {sample_subject}")
-    console.print(sample_body)
-    console.rule()
-
-    results = mailer.send_many(
-        channels,
-        brand_name=brand_name,
-        pitch=pitch,
-        subject_template=subject_template,
-        body_template=body_template,
-        delay_seconds=delay_seconds,
-        dry_run=use_dry_run,
-    )
-    append_send_log(log_file, results)
-
-    sent = sum(1 for r in results if r.status == "sent")
-    dry = sum(1 for r in results if r.status == "dry_run")
-    skipped = sum(1 for r in results if r.status == "skipped")
+    # SMTP 일괄 발송은 현재 비활성화 — Mailsuite 경로를 사용하세요.
     console.print(
-        f"[green]완료[/green] sent={sent}, dry_run={dry}, skipped={skipped} → {log_file}"
+        "[red]`send` (SMTP 일괄 발송)은 현재 비활성화되어 있습니다.[/red]\n"
+        "대신 다음을 사용하세요:\n"
+        "  • contact-creator compose ... --via mailsuite\n"
+        "  • contact-creator push-gmail ...\n"
+        "  • Streamlit GUI의 「Gmail로 보내기」"
     )
+    raise typer.Exit(code=1)
+
+    # settings = get_settings()
+    # channels = read_channels_csv(input_csv)
+    # ... SMTP send_many 경로 비활성화 ...
+    # mailer = Mailer(settings)
+    # results = mailer.send_many(...)
 
 
 @app.command("gmail-auth")

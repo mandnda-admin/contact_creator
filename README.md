@@ -33,10 +33,10 @@ streamlit run app.py
 브라우저에서 열리면 사이드바 메뉴로 이동합니다.
 
 1. **콘텐츠 검색** — 키워드 검색 → 영상 선택 → Gemini 요약 → 메일 작성하기  
-2. **메일 작성/발송** — 수신 메일·채널명 수정 → 제목/내용 입력 → 다듬기 → **Gmail+Mailsuite** 또는 SMTP 발송  
+2. **메일 작성/발송** — 수신 메일·채널명 수정 → 제목/내용 입력 → 다듬기 → **Gmail+Mailsuite 발송(기본)**  
 3. **크리에이터 현황** — 발송 목록 조회 → 선택 후 추가 메일 작성 (Flow 2)
 
-`.env`(YouTube/Gemini/Gmail OAuth)와 (SMTP 사용 시) `accounts.yaml`이 필요합니다.
+`.env`(YouTube/Gemini/Gmail OAuth)가 필요합니다. SMTP 직접 발송은 현재 비활성화되어 있습니다.
 
 ## 설치
 
