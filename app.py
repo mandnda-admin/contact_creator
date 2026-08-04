@@ -6,7 +6,9 @@ Run:
 
 from __future__ import annotations
 
+import html
 import json
+import re
 from pathlib import Path
 
 import streamlit as st
@@ -212,24 +214,72 @@ def _growing_area_height(text: str, *, min_height: int = 68, max_height: int = 3
     return min(max_height, max(min_height, 40 + line_count * 28))
 
 
-def _safe_preview_render(template_text: str, context: dict[str, object]) -> str:
-    """미입력 공란은 ⟦name⟧ 플레이스홀더로 미리보기."""
-    from jinja2 import Environment
-    from jinja2.runtime import Undefined
+_VAR_TOKEN_RE = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
 
-    class PlaceholderUndefined(Undefined):
-        def __str__(self) -> str:  # type: ignore[override]
-            return f"⟦{self._undefined_name}⟧"
 
-        def __iter__(self):  # type: ignore[override]
-            return iter([])
+def _split_template_segments(template_text: str) -> list[tuple[str, str]]:
+    """템플릿을 (text|var, value) 세그먼트로 나눈다."""
+    segments: list[tuple[str, str]] = []
+    cursor = 0
+    for match in _VAR_TOKEN_RE.finditer(template_text):
+        if match.start() > cursor:
+            segments.append(("text", template_text[cursor : match.start()]))
+        segments.append(("var", match.group(1)))
+        cursor = match.end()
+    if cursor < len(template_text):
+        segments.append(("text", template_text[cursor:]))
+    return segments
 
-    return (
-        Environment(undefined=PlaceholderUndefined)
-        .from_string(template_text)
-        .render(**context)
-        .strip()
-    )
+
+def _render_inline_template(
+    *,
+    title: str,
+    template_text: str,
+    blank_keys: set[str],
+    context: dict[str, object],
+    key_prefix: str,
+    collected_vars: dict[str, str],
+) -> None:
+    """미리보기 본문 안에 공란 edit box를 인라인으로 배치한다."""
+    st.markdown(f"**{title}**")
+    with st.container(border=True):
+        for index, (kind, value) in enumerate(_split_template_segments(template_text)):
+            if kind == "text":
+                if not value:
+                    continue
+                # 연속 개행 보존
+                st.markdown(
+                    f"<div style='white-space:pre-wrap;line-height:1.55;"
+                    f"color:#1f2937;margin:0.15rem 0;'>{html.escape(value)}</div>",
+                    unsafe_allow_html=True,
+                )
+                continue
+
+            var_name = value
+            if var_name in blank_keys:
+                widget_key = f"{key_prefix}_{var_name}"
+                if widget_key not in st.session_state:
+                    st.session_state[widget_key] = st.session_state.compose_vars.get(
+                        var_name, ""
+                    )
+                current = str(st.session_state.get(widget_key, ""))
+                st.text_area(
+                    f"✎ {var_name}",
+                    key=widget_key,
+                    height=_growing_area_height(current),
+                    placeholder=f"{var_name} 입력",
+                    label_visibility="collapsed",
+                    help=f"공란: {var_name}",
+                )
+                collected_vars[var_name] = str(st.session_state.get(widget_key, ""))
+            else:
+                filled = str(context.get(var_name, ""))
+                st.markdown(
+                    f"<div style='white-space:pre-wrap;line-height:1.55;"
+                    f"font-weight:600;color:#111827;margin:0.15rem 0;'>"
+                    f"{html.escape(filled)}</div>",
+                    unsafe_allow_html=True,
+                )
 
 
 def page_compose() -> None:
@@ -262,25 +312,7 @@ def page_compose() -> None:
         body_label = st.selectbox("본문 템플릿", list(body_options.keys()))
         body_spec = body_options[body_label]
 
-    blank_keys = sorted(set(subject_spec.blanks) | set(body_spec.blanks))
-
-    st.subheader("공란(var) 입력")
-    if not blank_keys:
-        st.caption("이 템플릿에는 추가 공란이 없습니다. (채널명 등은 자동 삽입)")
-    vars_input: dict[str, str] = {}
-    for key in blank_keys:
-        widget_key = f"var_{subject_spec.id}_{body_spec.id}_{key}"
-        if widget_key not in st.session_state:
-            st.session_state[widget_key] = st.session_state.compose_vars.get(key, "")
-        current = st.session_state.get(widget_key, "")
-        st.text_area(
-            key,
-            key=widget_key,
-            height=_growing_area_height(str(current)),
-            placeholder=f"{key} 값을 입력하세요",
-        )
-        vars_input[key] = str(st.session_state.get(widget_key, ""))
-
+    blank_keys = set(subject_spec.blanks) | set(body_spec.blanks)
     settings = get_settings()
     context: dict[str, object] = {
         "channel_title": channel.title,
@@ -289,24 +321,42 @@ def page_compose() -> None:
         "sender_name": settings.smtp_from_name,
         "sender_email": settings.smtp_from or settings.smtp_user,
     }
-    context.update(vars_input)
 
-    # 템플릿 선택 즉시 미리보기
     subject_tpl = catalog.read_text(subject_spec)
     body_tpl = catalog.read_text(body_spec)
-    preview_subject = _safe_preview_render(subject_tpl, context)
-    preview_body = _safe_preview_render(body_tpl, context)
+    vars_input: dict[str, str] = {}
 
-    st.subheader("미리보기")
-    st.caption("미입력 공란은 ⟦변수명⟧ 으로 표시됩니다. var를 수정하면 미리보기가 바로 갱신됩니다.")
-    st.markdown("**제목**")
-    st.info(preview_subject or "(비어 있음)")
-    st.markdown("**본문**")
-    st.text(preview_body or "(비어 있음)")
+    st.subheader("미리보기 · 공란 입력")
+    st.caption(
+        "템플릿 미리보기 안에 공란(var) edit box가 표시됩니다. "
+        "기본은 한 줄이며, 내용이 길어지면 아래로 확장됩니다."
+    )
 
-    missing = [k for k in blank_keys if not str(vars_input.get(k, "")).strip()]
+    _render_inline_template(
+        title="제목",
+        template_text=subject_tpl,
+        blank_keys=blank_keys,
+        context=context,
+        key_prefix=f"var_{subject_spec.id}_{body_spec.id}_subject",
+        collected_vars=vars_input,
+    )
+    st.markdown("")
+    _render_inline_template(
+        title="본문",
+        template_text=body_tpl,
+        blank_keys=blank_keys,
+        context=context,
+        key_prefix=f"var_{subject_spec.id}_{body_spec.id}_body",
+        collected_vars=vars_input,
+    )
+
+    context.update(vars_input)
+
+    missing = [k for k in sorted(blank_keys) if not str(vars_input.get(k, "")).strip()]
     if missing:
         st.warning("아직 비어 있는 공란: " + ", ".join(missing))
+    elif blank_keys:
+        st.success("모든 공란이 입력되었습니다.")
 
     confirm_col, _ = st.columns([1, 3])
     with confirm_col:
@@ -318,7 +368,6 @@ def page_compose() -> None:
         )
     if confirm:
         try:
-            # 확정 시에는 Strict 렌더로 누락 재검증
             subject = render_template(subject_tpl, context)
             body = render_template(body_tpl, context)
             st.session_state.draft_subject = subject
