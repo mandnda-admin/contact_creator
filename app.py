@@ -203,6 +203,35 @@ def page_search() -> None:
         st.markdown(st.session_state.summary_text)
 
 
+def _growing_area_height(text: str, *, min_height: int = 68, max_height: int = 360) -> int:
+    """한 줄 기본, 내용이 늘면 아래로 확장되는 textarea 높이."""
+    content = text or ""
+    newline_lines = content.count("\n") + 1
+    wrap_lines = max(1, (len(content) + 48) // 49)
+    line_count = max(newline_lines, wrap_lines, 1)
+    return min(max_height, max(min_height, 40 + line_count * 28))
+
+
+def _safe_preview_render(template_text: str, context: dict[str, object]) -> str:
+    """미입력 공란은 ⟦name⟧ 플레이스홀더로 미리보기."""
+    from jinja2 import Environment
+    from jinja2.runtime import Undefined
+
+    class PlaceholderUndefined(Undefined):
+        def __str__(self) -> str:  # type: ignore[override]
+            return f"⟦{self._undefined_name}⟧"
+
+        def __iter__(self):  # type: ignore[override]
+            return iter([])
+
+    return (
+        Environment(undefined=PlaceholderUndefined)
+        .from_string(template_text)
+        .render(**context)
+        .strip()
+    )
+
+
 def page_compose() -> None:
     st.header("메일 작성 · 검토 · 발송")
     channel: ChannelCandidate | None = st.session_state.selected_channel
@@ -234,13 +263,23 @@ def page_compose() -> None:
         body_spec = body_options[body_label]
 
     blank_keys = sorted(set(subject_spec.blanks) | set(body_spec.blanks))
+
     st.subheader("공란(var) 입력")
-    vars_input: dict[str, str] = {}
     if not blank_keys:
-        st.caption("이 템플릿에는 추가 공란이 없습니다. (채널명은 자동 삽입)")
+        st.caption("이 템플릿에는 추가 공란이 없습니다. (채널명 등은 자동 삽입)")
+    vars_input: dict[str, str] = {}
     for key in blank_keys:
-        default = st.session_state.compose_vars.get(key, "")
-        vars_input[key] = st.text_input(key, value=default, key=f"var_{key}")
+        widget_key = f"var_{subject_spec.id}_{body_spec.id}_{key}"
+        if widget_key not in st.session_state:
+            st.session_state[widget_key] = st.session_state.compose_vars.get(key, "")
+        current = st.session_state.get(widget_key, "")
+        st.text_area(
+            key,
+            key=widget_key,
+            height=_growing_area_height(str(current)),
+            placeholder=f"{key} 값을 입력하세요",
+        )
+        vars_input[key] = str(st.session_state.get(widget_key, ""))
 
     settings = get_settings()
     context: dict[str, object] = {
@@ -252,10 +291,36 @@ def page_compose() -> None:
     }
     context.update(vars_input)
 
-    if st.button("초안 생성", type="primary"):
+    # 템플릿 선택 즉시 미리보기
+    subject_tpl = catalog.read_text(subject_spec)
+    body_tpl = catalog.read_text(body_spec)
+    preview_subject = _safe_preview_render(subject_tpl, context)
+    preview_body = _safe_preview_render(body_tpl, context)
+
+    st.subheader("미리보기")
+    st.caption("미입력 공란은 ⟦변수명⟧ 으로 표시됩니다. var를 수정하면 미리보기가 바로 갱신됩니다.")
+    st.markdown("**제목**")
+    st.info(preview_subject or "(비어 있음)")
+    st.markdown("**본문**")
+    st.text(preview_body or "(비어 있음)")
+
+    missing = [k for k in blank_keys if not str(vars_input.get(k, "")).strip()]
+    if missing:
+        st.warning("아직 비어 있는 공란: " + ", ".join(missing))
+
+    confirm_col, _ = st.columns([1, 3])
+    with confirm_col:
+        confirm = st.button(
+            "이 초안으로 확정",
+            type="primary",
+            disabled=bool(missing),
+            help="미리보기 내용을 초안으로 확정합니다. 이후 검토/발송으로 진행하세요.",
+        )
+    if confirm:
         try:
-            subject = render_template(catalog.read_text(subject_spec), context)
-            body = render_template(catalog.read_text(body_spec), context)
+            # 확정 시에는 Strict 렌더로 누락 재검증
+            subject = render_template(subject_tpl, context)
+            body = render_template(body_tpl, context)
             st.session_state.draft_subject = subject
             st.session_state.draft_body = body
             st.session_state.compose_vars = vars_input
@@ -264,14 +329,22 @@ def page_compose() -> None:
             st.session_state.reviewed_subject = subject
             st.session_state.reviewed_body = body
             st.session_state.review_html = ""
-            st.success("초안이 생성되었습니다.")
+            st.session_state["final_subject_input"] = subject
+            st.session_state["final_body_input"] = body
+            st.success("초안이 확정되었습니다.")
         except Exception as exc:  # noqa: BLE001
             st.error(f"템플릿 렌더 실패: {exc}")
 
     if st.session_state.draft_subject:
-        st.subheader("초안")
-        st.text_input("제목(초안)", value=st.session_state.draft_subject, disabled=True)
-        st.text_area("본문(초안)", value=st.session_state.draft_body, height=220, disabled=True)
+        st.divider()
+        st.subheader("확정된 초안")
+        st.text_input("제목(확정)", value=st.session_state.draft_subject, disabled=True)
+        st.text_area(
+            "본문(확정)",
+            value=st.session_state.draft_body,
+            height=_growing_area_height(st.session_state.draft_body, min_height=120),
+            disabled=True,
+        )
 
         if st.button("검토하기"):
             try:
@@ -297,16 +370,32 @@ def page_compose() -> None:
             st.components.v1.html(st.session_state.review_html, height=420, scrolling=True)
 
         st.subheader("최종 수정본 (발송 전 편집 가능)")
-        final_subject = st.text_input(
+        if "final_subject_input" not in st.session_state:
+            st.session_state["final_subject_input"] = (
+                st.session_state.reviewed_subject or st.session_state.draft_subject
+            )
+        if "final_body_input" not in st.session_state:
+            st.session_state["final_body_input"] = (
+                st.session_state.reviewed_body or st.session_state.draft_body
+            )
+
+        final_subject = st.text_area(
             "최종 제목",
-            value=st.session_state.reviewed_subject or st.session_state.draft_subject,
             key="final_subject_input",
+            height=_growing_area_height(
+                str(st.session_state.get("final_subject_input", "")),
+                min_height=68,
+                max_height=160,
+            ),
         )
         final_body = st.text_area(
             "최종 본문",
-            value=st.session_state.reviewed_body or st.session_state.draft_body,
-            height=260,
             key="final_body_input",
+            height=_growing_area_height(
+                str(st.session_state.get("final_body_input", "")),
+                min_height=140,
+                max_height=480,
+            ),
         )
 
         st.subheader("발송")
