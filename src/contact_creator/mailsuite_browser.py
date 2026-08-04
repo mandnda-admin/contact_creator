@@ -58,10 +58,11 @@ def schedule_draft_with_mailsuite(
             except Exception:
                 if not headed_fallback:
                     raise RuntimeError(
-                        f"Chrome CDP 연결 실패 ({cdp_url}). "
-                        "MailSuite가 설치된 Chrome을 --remote-debugging-port=9222 로 "
-                        "실행한 뒤 다시 시도하세요. "
-                        "또는 --headed-fallback 과 --chrome-user-data-dir 를 사용하세요."
+                        f"Chrome CDP 연결 실패 ({cdp_url}).\n"
+                        "이 GUI가 Cloud/원격에서 실행 중이면 PC의 Chrome(127.0.0.1:9222)에 "
+                        "연결할 수 없습니다. 「Chrome 자동화」를 끄고 Draft만 만든 뒤 "
+                        "로컬 Chrome에서 초안을 열어 MailSuite로 예약하세요.\n"
+                        "로컬에서 Streamlit까지 같이 실행하는 경우에만 CDP 자동화가 동작합니다."
                     )
                 if not user_data_dir:
                     raise RuntimeError(

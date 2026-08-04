@@ -444,18 +444,24 @@ def page_compose() -> None:
     decision = decide_send_schedule(tz=ZoneInfo(settings.schedule_timezone))
     st.info(f"예약 규칙: {format_schedule_ko(decision)}")
     st.caption(
-        "기본 발송: Gmail Draft → MailSuite 예약/추적. "
-        "예약된 메일은 Gmail의 「Mailsuite scheduled」 탭에서 확인할 수 있습니다."
+        "Gmail Draft를 만든 뒤, 로컬 Chrome의 MailSuite로 예약/발송합니다. "
+        "Cloud Agent GUI는 PC Chrome(127.0.0.1:9222)에 직접 연결할 수 없으므로 "
+        "기본은 Draft 생성 + 수동 예약입니다."
     )
     run_browser = st.checkbox(
-        "Chrome 자동화로 Mailsuite 예약까지 실행",
-        value=True,
-        help="꺼 두면 Draft만 만들고 수동 가이드를 표시합니다.",
-    )
-    headed_fallback = st.checkbox(
-        "CDP 실패 시 headed Chrome fallback",
+        "Chrome 자동화로 Mailsuite 예약까지 실행 (로컬 Streamlit에서만 가능)",
         value=False,
+        help=(
+            "Cloud Agent에서는 PC의 Chrome에 연결되지 않습니다. "
+            "로컬에서 streamlit run app.py 를 실행할 때만 켜세요."
+        ),
     )
+    headed_fallback = False
+    if run_browser:
+        headed_fallback = st.checkbox(
+            "CDP 실패 시 headed Chrome fallback",
+            value=False,
+        )
 
     action_cols = st.columns([1, 1, 3])
     with action_cols[0]:
