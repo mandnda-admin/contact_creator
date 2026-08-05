@@ -13,6 +13,7 @@ def test_personal_distribute_files_exist():
         "Chrome디버그.bat",
         "설치.sh",
         "시작_GUI.sh",
+        "scripts/setup_personal.py",
         "scripts/setup.ps1",
         "scripts/setup.sh",
         "scripts/start-gui.ps1",
@@ -27,6 +28,14 @@ def test_personal_distribute_files_exist():
     ]
     missing = [name for name in required if not (ROOT / name).exists()]
     assert missing == [], f"missing distribute files: {missing}"
+
+
+def test_setup_bat_uses_python_not_korean_ps1_only():
+    bat = (ROOT / "설치.bat").read_text(encoding="utf-8")
+    assert "setup_personal.py" in bat
+    ps1 = (ROOT / "scripts" / "setup.ps1").read_text(encoding="utf-8")
+    # Avoid non-ascii that breaks Windows PowerShell 5.1 without BOM
+    assert all(ord(ch) < 128 for ch in ps1), "setup.ps1 must be ASCII-only"
 
 
 def test_manual_mentions_start_gui():

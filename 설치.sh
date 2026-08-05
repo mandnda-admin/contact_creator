@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-exec ./scripts/setup.sh
+exec python3 scripts/setup_personal.py

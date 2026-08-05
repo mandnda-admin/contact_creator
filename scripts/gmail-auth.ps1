@@ -4,10 +4,10 @@ Set-Location $Root
 $python = Join-Path $Root ".venv\Scripts\python.exe"
 $cc = Join-Path $Root ".venv\Scripts\contact-creator.exe"
 if (-not (Test-Path $python)) {
-    Write-Host "먼저 설치.bat 을 실행하세요." -ForegroundColor Red
+    Write-Host "ERROR: Run 설치.bat first." -ForegroundColor Red
     exit 1
 }
-Write-Host "Gmail OAuth를 시작합니다. 브라우저가 열리면 계정을 허용하세요."
+Write-Host "Starting Gmail OAuth. Allow access in the browser."
 if (Test-Path $cc) {
     & $cc gmail-auth
 } else {
