@@ -13,6 +13,8 @@ def test_personal_distribute_files_exist():
         "Chrome디버그.bat",
         "설치.sh",
         "시작_GUI.sh",
+        "진단.bat",
+        ".streamlit/config.toml",
         "scripts/setup_personal.py",
         "scripts/setup.ps1",
         "scripts/setup.sh",

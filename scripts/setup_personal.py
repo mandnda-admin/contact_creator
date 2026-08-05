@@ -88,7 +88,9 @@ def main() -> None:
 
     print("[2/5] Install packages")
     run([str(vpy), "-m", "pip", "install", "-U", "pip"])
+    # streamlit<1.57: Tornado backend (avoids Windows Uvicorn/ASGI 500 issues)
     run([str(vpy), "-m", "pip", "install", "-e", ".[mailsuite]"])
+    run([str(vpy), "-m", "pip", "install", "tzdata", "streamlit>=1.37.0,<1.57"])
     # Optional; ignore failure (Chrome may already exist)
     run([str(vpy), "-m", "playwright", "install", "chrome"], check=False)
 

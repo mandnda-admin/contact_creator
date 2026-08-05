@@ -7,15 +7,19 @@ if not exist "%~dp0.venv\Scripts\streamlit.exe" (
   exit /b 1
 )
 
-REM Ensure Windows timezone DB is present (fixes Connection 500 on import)
-"%~dp0.venv\Scripts\python.exe" -m pip install -q tzdata
+"%~dp0.venv\Scripts\python.exe" -m pip install -q "tzdata" "streamlit>=1.37.0,<1.57"
 
-echo GUI: http://localhost:8501
-echo If the browser shows Connection error 500, read the red traceback in THIS window.
+echo.
+echo Open this URL in the browser:
+echo   http://127.0.0.1:8501
+echo (Prefer 127.0.0.1 over localhost on Windows)
+echo.
+echo If Connection error 500 appears, scroll THIS window to the BOTTOM
+echo red lines and also run 진단.bat
 echo Stop: Ctrl+C
 echo.
-REM fileWatcherType none: avoids crashes under OneDrive / Korean Desktop paths
-"%~dp0.venv\Scripts\streamlit.exe" run app.py --server.port 8501 --server.headless true --server.fileWatcherType none
+
+"%~dp0.venv\Scripts\streamlit.exe" run app.py --server.port 8501 --server.address 127.0.0.1 --server.headless true --server.fileWatcherType none
 echo.
 echo Streamlit exited with code %ERRORLEVEL%
 pause
