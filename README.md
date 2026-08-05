@@ -40,6 +40,24 @@ streamlit run app.py
 
 `.env`(YouTube/Gemini/Gmail OAuth/Notion)가 필요합니다. SMTP 직접 발송은 현재 비활성화되어 있습니다.
 
+### 팀 공유 (최소안)
+
+소수 인원이 **같은 Streamlit 인스턴스**를 쓰는 구성입니다.
+
+1. **서버/공용 PC 1대**에서 `streamlit run app.py --server.address 0.0.0.0 --server.port 8501`
+2. `.env`에 **공용** API 키·Gmail OAuth·Notion 토큰을 두고, 팀용 비밀번호를 설정:
+
+```bash
+GUI_PASSWORD=팀에서_정한_비밀번호
+```
+
+3. `data/creators.csv` · `data/creator_mails.csv` 는 서버 디스크의 **단일 공유 데이터**입니다.  
+   CSV 쓰기 시 `data/creators.lock` 으로 동시 저장을 직렬화합니다.
+4. 각자 로컬에서 GUI를 띄우지 말고, **같은 URL**로 접속하세요. (각자 띄우면 CSV가 갈라집니다.)
+5. MailSuite Chrome 자동화는 여전히 **발송 담당 PC**에서만 가능합니다. 원격 GUI는 Draft 생성 + 수동 예약이 기본입니다.
+
+비밀번호를 비우면(`GUI_PASSWORD=`) 로그인 화면 없이 바로 들어갑니다(로컬 개발).
+
 ### Notion 동기화
 
 1. [My Integrations](https://www.notion.so/my-integrations)에서 Internal Integration 생성 후 토큰을 `.env`의 `NOTION_TOKEN`에 설정  

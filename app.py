@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import json
 import re
+import secrets
 from pathlib import Path
 
 import streamlit as st
@@ -60,10 +61,33 @@ def init_state() -> None:
         "polish_field_html": {},  # field_key -> red highlight html (persists across edits)
         "last_send_status": "",
         "flow_source": "search",  # search | creators
+        "gui_authenticated": False,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
+
+
+def require_gui_auth() -> bool:
+    """GUI_PASSWORD 가 설정돼 있으면 세션당 비밀번호 입력을 요구한다.
+
+    비어 있으면(로컬 개발) 통과. 팀 공유 시 .env 에 GUI_PASSWORD 를 넣는다.
+    """
+    password = (get_settings().gui_password or "").strip()
+    if not password:
+        return True
+    if st.session_state.get("gui_authenticated"):
+        return True
+
+    st.title("Contact Creator")
+    st.caption("팀 공유 GUI — 비밀번호를 입력하세요.")
+    entered = st.text_input("비밀번호", type="password", key="gui_password_input")
+    if st.button("입장", type="primary"):
+        if secrets.compare_digest(entered, password):
+            st.session_state.gui_authenticated = True
+            st.rerun()
+        st.error("비밀번호가 올바르지 않습니다.")
+    return False
 
 
 def get_youtube_client() -> YouTubeClient:
@@ -780,9 +804,16 @@ def main() -> None:
         layout="wide",
     )
     init_state()
+    if not require_gui_auth():
+        return
+
+    settings = get_settings()
+    password_enabled = bool((settings.gui_password or "").strip())
 
     st.sidebar.title("Contact Creator")
     st.sidebar.caption("유튜버 검색 · 요약 · 메일 발송")
+    if password_enabled:
+        st.sidebar.caption("공유 모드 · 공용 Gmail/데이터")
     nav = st.sidebar.radio(
         "메뉴",
         options=["search", "compose", "creators"],
@@ -802,6 +833,9 @@ def main() -> None:
     st.sidebar.markdown("`.env` · `accounts.yaml` 필요")
     if st.session_state.last_send_status:
         st.sidebar.caption(f"최근 발송: {st.session_state.last_send_status}")
+    if password_enabled and st.sidebar.button("로그아웃"):
+        st.session_state.gui_authenticated = False
+        st.rerun()
 
     if st.session_state.page == "search":
         page_search()

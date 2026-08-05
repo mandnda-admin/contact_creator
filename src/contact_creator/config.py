@@ -55,6 +55,9 @@ class Settings(BaseSettings):
         alias="NOTION_CREATORS_DATABASE_ID",
     )
 
+    # 공유 GUI 최소 보호 (비우면 비밀번호 없음)
+    gui_password: str = Field(default="", alias="GUI_PASSWORD")
+
     def require_youtube_key(self) -> str:
         if not self.youtube_api_key:
             raise ValueError(

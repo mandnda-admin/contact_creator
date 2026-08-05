@@ -111,6 +111,46 @@ def test_opt_out_blocks_send_and_persists(tmp_path: Path):
     assert mail.subject == "다시 발송"
 
 
+def test_concurrent_record_sent_mail_serializes(tmp_path: Path):
+    import threading
+
+    creators = tmp_path / "creators.csv"
+    mails = tmp_path / "mails.csv"
+    lock = tmp_path / "creators.lock"
+    errors: list[BaseException] = []
+
+    def worker(idx: int) -> None:
+        try:
+            store = CreatorStore(creators, mails, lock_path=lock)
+            channel = ChannelCandidate(
+                channel_id=f"c{idx}",
+                title=f"채널{idx}",
+                channel_url=f"https://youtube.com/@c{idx}",
+                emails=[f"u{idx}@example.com"],
+            )
+            for n in range(5):
+                store.record_sent_mail(
+                    channel,
+                    subject=f"mail-{idx}-{n}",
+                    body_vars={"n": str(n)},
+                )
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert errors == []
+    store = CreatorStore(creators, mails, lock_path=lock)
+    loaded = store.load_creators()
+    assert len(loaded) == 4
+    assert all(c.send_count == 5 for c in loaded)
+    assert len(store.load_mails()) == 20
+
+
 def test_normalize_notion_id():
     from contact_creator.notion_sync import normalize_notion_id
 
