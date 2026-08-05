@@ -15,6 +15,7 @@ def test_personal_distribute_files_exist():
         "시작_GUI.sh",
         "진단.bat",
         "의존성복구.bat",
+        "포트해제.bat",
         ".streamlit/config.toml",
         "scripts/setup_personal.py",
         "src/contact_creator/gui_pins.py",

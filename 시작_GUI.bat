@@ -19,6 +19,24 @@ echo Installed versions:
 "%~dp0.venv\Scripts\python.exe" -c "import streamlit,starlette; print('streamlit', streamlit.__version__); print('starlette', starlette.__version__)"
 
 echo.
+echo Freeing port 8501 if a previous GUI is still running...
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$conns = Get-NetTCPConnection -LocalPort 8501 -State Listen -ErrorAction SilentlyContinue; ^
+   if ($conns) { ^
+     $conns | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { ^
+       Write-Host ('Stopping PID ' + $_); Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue ^
+     } ^
+   } else { Write-Host 'Port 8501 is free.' }"
+
+REM Fallback for older Windows without Get-NetTCPConnection
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":8501" ^| findstr "LISTENING"') do (
+  echo Stopping PID %%a via netstat
+  taskkill /F /PID %%a >nul 2>&1
+)
+
+timeout /t 1 /nobreak >nul
+
+echo.
 echo Open this URL in the browser:
 echo   http://127.0.0.1:8501
 echo (Prefer 127.0.0.1 over localhost on Windows)
