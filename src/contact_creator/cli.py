@@ -1084,7 +1084,6 @@ def push_gmail(
     }:
         from contact_creator.models import ChannelCandidate
 
-        store = CreatorStore(Path("data/creators.csv"), Path("data/creator_mails.csv"))
         channel = ChannelCandidate(
             channel_id=channel_id or to_email,
             title=channel_title or to_email,
