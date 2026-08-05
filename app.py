@@ -16,6 +16,7 @@ import streamlit as st
 
 # from contact_creator.accounts import load_accounts  # SMTP 경로 재활성화 시 사용
 # from contact_creator.mailer import Mailer  # SMTP 직접 발송 비활성화
+from contact_creator.channel_lookup import is_youtube_channel_url
 from contact_creator.config import get_settings
 from contact_creator.creator_store import CreatorStore
 from contact_creator.filters import apply_content_filters
@@ -60,8 +61,10 @@ def init_state() -> None:
         "compose_channel_title": "",
         "polish_field_html": {},  # field_key -> red highlight html (persists across edits)
         "last_send_status": "",
-        "flow_source": "search",  # search | creators
+        "flow_source": "search",  # search | creators | compose_lookup
         "gui_authenticated": False,
+        "compose_channel_query": "",
+        "compose_channel_candidates": [],
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -140,6 +143,91 @@ def go_compose_from_creator(channel: ChannelCandidate) -> None:
     st.session_state.compose_channel_title = channel.title
     st.session_state.compose_vars = {}
     _reset_compose_draft_state()
+
+
+def select_channel_on_compose(channel: ChannelCandidate) -> None:
+    """메일 작성 페이지에서 채널 검색으로 대상을 확정한다."""
+    st.session_state.selected_channel = channel
+    st.session_state.selected_video = None
+    st.session_state.summary_text = ""
+    st.session_state.flow_source = "compose_lookup"
+    st.session_state.compose_recipient_email = channel.primary_email() or ""
+    st.session_state.compose_channel_title = channel.title
+    st.session_state.compose_vars = {}
+    st.session_state.compose_channel_candidates = []
+    _reset_compose_draft_state()
+
+
+def _channel_option_label(channel: ChannelCandidate) -> str:
+    email = channel.primary_email() or "이메일 없음"
+    return (
+        f"{channel.title} | 구독자 {channel.subscriber_count:,} | {email}"
+    )
+
+
+def render_compose_channel_picker() -> None:
+    """채널 미선택 시: 채널명/URL 검색 UI."""
+    st.subheader("크리에이터 찾기")
+    st.caption(
+        "채널명 또는 유튜브 채널 URL을 입력해 검색한 뒤 메일 작성을 시작합니다. "
+        "콘텐츠 검색·크리에이터 현황에서 넘어온 경우에도 여기서 다시 고를 수 있습니다."
+    )
+
+    st.text_input(
+        "채널명/URL",
+        key="compose_channel_query",
+        placeholder="예: 채널명 또는 https://www.youtube.com/@handle",
+        help="비어 있으면 검색할 수 없습니다.",
+    )
+    query_text = str(st.session_state.get("compose_channel_query") or "").strip()
+    can_search = bool(query_text)
+
+    if can_search and is_youtube_channel_url(query_text):
+        st.caption("유튜브 채널 URL로 인식됩니다. 해당 채널을 직접 조회합니다.")
+    elif can_search:
+        st.caption("텍스트로 채널을 검색합니다. 결과가 여러 개면 아래에서 선택하세요.")
+
+    search_clicked = st.button(
+        "검색",
+        type="primary",
+        disabled=not can_search,
+    )
+
+    if search_clicked:
+        try:
+            client = get_youtube_client()
+            with st.spinner("채널 검색 중..."):
+                found = client.lookup_channels(query_text, max_results=20)
+            st.session_state.compose_channel_candidates = found
+            if not found:
+                st.warning("검색 결과가 없습니다. 다른 채널명/URL을 입력해 보세요.")
+            elif len(found) == 1:
+                select_channel_on_compose(found[0])
+                st.success(f"채널 선택: {found[0].title}")
+                st.rerun()
+            else:
+                st.success(f"채널 {len(found)}개를 찾았습니다. 아래에서 선택하세요.")
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"채널 검색 실패: {exc}")
+            return
+
+    candidates: list[ChannelCandidate] = list(
+        st.session_state.get("compose_channel_candidates") or []
+    )
+    if len(candidates) > 1:
+        labels = [_channel_option_label(c) for c in candidates]
+        choice = st.selectbox("채널 선택", labels, key="compose_channel_pick_label")
+        picked = next(
+            c for c, label in zip(candidates, labels, strict=True) if label == choice
+        )
+        st.markdown(f"**채널:** [{picked.title}]({picked.channel_url})")
+        st.markdown(
+            f"구독자 {picked.subscriber_count:,} · "
+            f"이메일 `{picked.primary_email() or '없음'}`"
+        )
+        if st.button("이 채널로 메일 작성", type="primary"):
+            select_channel_on_compose(picked)
+            st.rerun()
 
 
 def page_search() -> None:
@@ -363,10 +451,7 @@ def page_compose() -> None:
 
     channel: ChannelCandidate | None = st.session_state.selected_channel
     if channel is None:
-        st.warning("먼저 콘텐츠 또는 크리에이터를 선택하세요.")
-        if st.button("검색으로 이동"):
-            st.session_state.page = "search"
-            st.rerun()
+        render_compose_channel_picker()
         return
 
     video: VideoMatch | None = st.session_state.selected_video
@@ -376,6 +461,22 @@ def page_compose() -> None:
         with st.expander("영상 요약 다시 보기"):
             st.markdown(st.session_state.summary_text)
 
+    change_cols = st.columns([3, 1])
+    with change_cols[0]:
+        st.caption(
+            f"선택된 채널: [{channel.title}]({channel.channel_url}) · "
+            f"구독자 {channel.subscriber_count:,}"
+        )
+    with change_cols[1]:
+        if st.button("채널 다시 찾기", use_container_width=True):
+            st.session_state.selected_channel = None
+            st.session_state.selected_video = None
+            st.session_state.summary_text = ""
+            st.session_state.compose_channel_candidates = []
+            st.session_state.compose_channel_query = ""
+            _reset_compose_draft_state()
+            st.rerun()
+
     st.subheader("수신 정보")
     st.caption("검색 결과에서 가져온 기본값을 그대로 쓰거나, 직접 수정할 수 있습니다.")
     ec1, ec2 = st.columns(2)
@@ -384,14 +485,14 @@ def page_compose() -> None:
             "수신 메일",
             key="compose_recipient_email",
             placeholder="creator@example.com",
-            help="기본값은 콘텐츠 검색에서 추출된 메일 주소입니다.",
+            help="기본값은 채널에서 추출된 메일 주소입니다.",
         )
     with ec2:
         st.text_input(
             "채널명",
             key="compose_channel_title",
             placeholder="채널명",
-            help="기본값은 콘텐츠 검색에서 가져온 채널명입니다.",
+            help="기본값은 조회된 채널명입니다.",
         )
 
     catalog = load_catalog(CATALOG_PATH)

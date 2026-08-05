@@ -263,6 +263,86 @@ class YouTubeClient:
                 channels.append(self._to_candidate(item))
         return channels
 
+    def lookup_channels(self, query: str, *, max_results: int = 15) -> list[ChannelCandidate]:
+        """채널명/URL 입력으로 채널을 찾는다.
+
+        - 채널 URL / UC ID / @핸들 → 해당 채널 단건(또는 소수)
+        - 그 외 텍스트 → search type=channel
+        """
+        from contact_creator.channel_lookup import classify_channel_query
+
+        classified = classify_channel_query(query)
+        if not classified.value and classified.kind == "search":
+            return []
+
+        if classified.kind == "channel_id":
+            return self.get_channels([classified.value])
+
+        if classified.kind == "handle":
+            found = self._get_channel_by_handle(classified.value)
+            return [found] if found else []
+
+        if classified.kind == "username":
+            found = self._get_channel_by_username(classified.value)
+            if found:
+                return [found]
+            # legacy username 실패 시 텍스트 검색으로 폴백
+            return self.search_channels(
+                SearchFilters(
+                    query=classified.value,
+                    max_results=max_results,
+                    require_email=False,
+                )
+            )
+
+        return self.search_channels(
+            SearchFilters(
+                query=classified.value,
+                max_results=max_results,
+                require_email=False,
+            )
+        )
+
+    def _get_channel_by_handle(self, handle: str) -> ChannelCandidate | None:
+        handle = handle.lstrip("@").strip()
+        if not handle:
+            return None
+        response = (
+            self._youtube.channels()
+            .list(
+                part="snippet,statistics,brandingSettings",
+                forHandle=handle,
+                maxResults=1,
+            )
+            .execute()
+        )
+        items = response.get("items") or []
+        if not items:
+            return None
+        return self._to_candidate(items[0])
+
+    def _get_channel_by_username(self, username: str) -> ChannelCandidate | None:
+        username = username.strip()
+        if not username:
+            return None
+        # /c/CustomName 은 forUsername 이 아닐 수 있어 실패할 수 있음
+        try:
+            response = (
+                self._youtube.channels()
+                .list(
+                    part="snippet,statistics,brandingSettings",
+                    forUsername=username,
+                    maxResults=1,
+                )
+                .execute()
+            )
+        except Exception:  # noqa: BLE001
+            return None
+        items = response.get("items") or []
+        if not items:
+            return None
+        return self._to_candidate(items[0])
+
     def _video_matches_content_filters(
         self,
         video: VideoMatch,
