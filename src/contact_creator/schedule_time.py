@@ -11,11 +11,27 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import lru_cache
 from zoneinfo import ZoneInfo
 
-DEFAULT_TZ = ZoneInfo("Asia/Seoul")
 CUTOFF_HOUR = 15
 SEND_HOUR = 9
+
+
+@lru_cache(maxsize=1)
+def default_tz() -> ZoneInfo:
+    """Windows 등 IANA DB가 없는 환경은 tzdata 패키지가 필요."""
+    try:
+        return ZoneInfo("Asia/Seoul")
+    except ZoneInfoNotFoundError as exc:
+        raise RuntimeError(
+            "타임존 'Asia/Seoul' 을 찾을 수 없습니다. "
+            "pip install tzdata 후 다시 실행하세요."
+        ) from exc
+
+
+# 하위 호환: 모듈 import 시 ZoneInfo를 바로 만들지 않음 (Windows 500 방지)
+DEFAULT_TZ: ZoneInfo | None = None
 
 
 @dataclass(frozen=True)
@@ -40,27 +56,29 @@ def _at_nine(day: datetime, tz: ZoneInfo) -> datetime:
 def next_weekday_morning(
     start_day: datetime,
     *,
-    tz: ZoneInfo = DEFAULT_TZ,
+    tz: ZoneInfo | None = None,
 ) -> datetime:
     """start_day(로컬 날짜 기준)부터 가장 가까운 평일 09:00."""
-    candidate = _at_nine(start_day, tz)
+    zone = tz or default_tz()
+    candidate = _at_nine(start_day, zone)
     while candidate.weekday() >= 5:  # 5=토, 6=일
         candidate += timedelta(days=1)
-        candidate = _at_nine(candidate, tz)
+        candidate = _at_nine(candidate, zone)
     return candidate
 
 
 def decide_send_schedule(
     now: datetime | None = None,
     *,
-    tz: ZoneInfo = DEFAULT_TZ,
+    tz: ZoneInfo | None = None,
     cutoff_hour: int = CUTOFF_HOUR,
 ) -> ScheduleDecision:
     """현재 시각 기준으로 MailSuite 예약/즉시 발송을 결정한다."""
-    current = (now or datetime.now(tz)).astimezone(tz)
+    zone = tz or default_tz()
+    current = (now or datetime.now(zone)).astimezone(zone)
 
     if current.weekday() >= 5:
-        send_at = next_weekday_morning(current, tz=tz)
+        send_at = next_weekday_morning(current, tz=zone)
         return ScheduleDecision(
             mode="schedule",
             send_at=send_at,
@@ -69,7 +87,7 @@ def decide_send_schedule(
 
     if current.hour >= cutoff_hour:
         tomorrow = current + timedelta(days=1)
-        send_at = next_weekday_morning(tomorrow, tz=tz)
+        send_at = next_weekday_morning(tomorrow, tz=zone)
         return ScheduleDecision(
             mode="schedule",
             send_at=send_at,
@@ -81,7 +99,7 @@ def decide_send_schedule(
         )
 
     if current.hour < SEND_HOUR:
-        send_at = _at_nine(current, tz)
+        send_at = _at_nine(current, zone)
         return ScheduleDecision(
             mode="schedule",
             send_at=send_at,

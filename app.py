@@ -83,7 +83,10 @@ def require_gui_auth() -> bool:
     st.caption("팀 공유 GUI — 비밀번호를 입력하세요.")
     entered = st.text_input("비밀번호", type="password", key="gui_password_input")
     if st.button("입장", type="primary"):
-        if secrets.compare_digest(entered, password):
+        # compare_digest 는 길이 다르면 예외가 날 수 있어 먼저 길이 확인
+        if len(entered) == len(password) and secrets.compare_digest(
+            entered, password
+        ):
             st.session_state.gui_authenticated = True
             st.rerun()
         st.error("비밀번호가 올바르지 않습니다.")
