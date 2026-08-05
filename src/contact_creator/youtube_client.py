@@ -267,11 +267,15 @@ class YouTubeClient:
         """채널명/URL 입력으로 채널을 찾는다.
 
         - 채널 URL / UC ID / @핸들 → 해당 채널 단건(또는 소수)
+        - 영상 URL(watch/youtu.be/shorts) → 영상 소유 채널 단건
+        - 유튜브와 무관한 URL → 빈 결과 (호출 측에서 안내)
         - 그 외 텍스트 → search type=channel
         """
         from contact_creator.channel_lookup import classify_channel_query
 
         classified = classify_channel_query(query)
+        if classified.kind == "invalid_url":
+            return []
         if not classified.value and classified.kind == "search":
             return []
 
@@ -281,6 +285,9 @@ class YouTubeClient:
         if classified.kind == "handle":
             found = self._get_channel_by_handle(classified.value)
             return [found] if found else []
+
+        if classified.kind == "video_id":
+            return self._get_channel_by_video_id(classified.value)
 
         if classified.kind == "username":
             found = self._get_channel_by_username(classified.value)
@@ -302,6 +309,15 @@ class YouTubeClient:
                 require_email=False,
             )
         )
+
+    def _get_channel_by_video_id(self, video_id: str) -> list[ChannelCandidate]:
+        videos = self.get_videos([video_id])
+        if not videos:
+            return []
+        channel_id = videos[0].channel_id
+        if not channel_id:
+            return []
+        return self.get_channels([channel_id])
 
     def _get_channel_by_handle(self, handle: str) -> ChannelCandidate | None:
         handle = handle.lstrip("@").strip()
