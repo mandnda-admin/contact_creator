@@ -1,0 +1,23 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+output/
+accounts.yaml
+*.csv
+!examples/*.csv
+.DS_Store
+
+# 로컬 데이터·시크릿은 무시하되, 안내 파일은 배포에 포함
+data/*
+!data/README.md
+credentials/*
+!credentials/README.md
+contact_creator-personal.zip
