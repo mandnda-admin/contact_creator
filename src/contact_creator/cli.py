@@ -708,11 +708,19 @@ def compose(
         )
         return
 
+    to_email = (channel.primary_email() or "").strip()
+    store_check = CreatorStore(creators_file, creator_mails_file)
+    if store_check.is_opted_out(to_email):
+        console.print(
+            f"[red]참여 거부 크리에이터에게는 메일을 발송할 수 없습니다:[/red] {to_email}"
+        )
+        raise typer.Exit(code=1)
+
     from contact_creator.push_gmail import push_to_gmail_mailsuite
 
     try:
         pushed = push_to_gmail_mailsuite(
-            to_email=channel.primary_email() or "",
+            to_email=to_email,
             subject=final_subject,
             body=final_body,
             settings=settings,
@@ -793,6 +801,7 @@ def list_creators(
     table.add_column("채널명")
     table.add_column("이메일")
     table.add_column("발송수", justify="right")
+    table.add_column("참여 거부")
     table.add_column("채널 URL")
     table.add_column("최근 업데이트")
     filtered = creators
@@ -806,6 +815,7 @@ def list_creators(
             creator.channel_title,
             creator.email,
             str(creator.send_count),
+            "Y" if creator.opt_out else "",
             creator.channel_url,
             creator.updated_at or "-",
         )
@@ -1026,6 +1036,13 @@ def push_gmail(
     from contact_creator.schedule_time import format_schedule_ko
 
     settings = get_settings()
+    store = CreatorStore(Path("data/creators.csv"), Path("data/creator_mails.csv"))
+    if store.is_opted_out(to_email):
+        console.print(
+            f"[red]참여 거부 크리에이터에게는 메일을 발송할 수 없습니다:[/red] {to_email}"
+        )
+        raise typer.Exit(code=1)
+
     text = body_file.read_text(encoding="utf-8") if body_file else body
     try:
         result = push_to_gmail_mailsuite(

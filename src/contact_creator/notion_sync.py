@@ -21,6 +21,7 @@ CREATOR_PROPERTIES = {
     "채널명": {"type": "title", "title": {}},
     "이메일": {"type": "email", "email": {}},
     "발송수": {"type": "number", "number": {}},
+    "참여 거부": {"type": "checkbox", "checkbox": {}},
     "채널 URL": {"type": "url", "url": {}},
     "channel_id": {"type": "rich_text", "rich_text": {}},
     "업데이트": {"type": "rich_text", "rich_text": {}},
@@ -252,6 +253,7 @@ class CreatorNotionSync:
             },
             "이메일": {"email": creator.email or None},
             "발송수": {"number": creator.send_count},
+            "참여 거부": {"checkbox": bool(creator.opt_out)},
             "채널 URL": {"url": creator.channel_url or None},
             "channel_id": {
                 "rich_text": [

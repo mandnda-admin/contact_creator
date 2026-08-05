@@ -463,6 +463,15 @@ def page_compose() -> None:
             value=False,
         )
 
+    recipient_preview = str(
+        st.session_state.get("compose_recipient_email") or ""
+    ).strip()
+    creator_store = CreatorStore(CREATORS_PATH, CREATOR_MAILS_PATH)
+    opted_out = bool(
+        recipient_preview and creator_store.is_opted_out(recipient_preview)
+    )
+    send_label = "참여 거부 크리에이터" if opted_out else "Gmail로 보내기"
+
     action_cols = st.columns([1, 1, 3])
     with action_cols[0]:
         polish_clicked = st.button(
@@ -472,10 +481,15 @@ def page_compose() -> None:
         )
     with action_cols[1]:
         send_clicked = st.button(
-            "Gmail로 보내기",
+            send_label,
             type="primary",
             use_container_width=True,
-            disabled=bool(missing),
+            disabled=bool(missing) or opted_out,
+        )
+    if opted_out:
+        st.warning(
+            "이 수신 메일은 참여 거부로 표시되어 발송할 수 없습니다. "
+            "크리에이터 현황에서 체크를 해제한 뒤 다시 시도하세요."
         )
 
     if polish_clicked:
@@ -527,6 +541,11 @@ def page_compose() -> None:
         recipient = str(st.session_state.get("compose_recipient_email") or "").strip()
         if not recipient:
             st.error("수신 메일을 입력하세요.")
+            return
+        if CreatorStore(CREATORS_PATH, CREATOR_MAILS_PATH).is_opted_out(recipient):
+            st.error(
+                f"참여 거부 크리에이터에게는 메일을 발송할 수 없습니다: {recipient}"
+            )
             return
 
         send_channel = channel.model_copy(
@@ -662,18 +681,37 @@ def page_creators() -> None:
         st.info("아직 저장된 크리에이터가 없습니다. 메일 발송 후 여기에 나타납니다.")
         return
 
-    rows = [
-        {
-            "채널명": c.channel_title,
-            "이메일": c.email,
-            "발송수": c.send_count,
-            "채널 URL": c.channel_url,
-            "업데이트": c.updated_at,
-            "channel_id": c.channel_id,
-        }
-        for c in creators
-    ]
-    st.dataframe(rows, use_container_width=True, hide_index=True)
+    st.subheader("레코드")
+    header = st.columns([2.2, 2.4, 0.7, 1.0, 2.2, 1.8])
+    header[0].markdown("**채널명**")
+    header[1].markdown("**이메일**")
+    header[2].markdown("**발송수**")
+    header[3].markdown("**참여 거부**")
+    header[4].markdown("**채널 URL**")
+    header[5].markdown("**업데이트**")
+
+    opt_out_changed = False
+    for c in creators:
+        cols = st.columns([2.2, 2.4, 0.7, 1.0, 2.2, 1.8])
+        cols[0].write(c.channel_title or "-")
+        cols[1].write(c.email)
+        cols[2].write(str(c.send_count))
+        new_opt_out = cols[3].checkbox(
+            "참여 거부",
+            value=bool(c.opt_out),
+            key=f"creator_opt_out_{c.email}",
+            label_visibility="collapsed",
+        )
+        if c.channel_url:
+            cols[4].markdown(f"[링크]({c.channel_url})")
+        else:
+            cols[4].write("-")
+        cols[5].caption(c.updated_at or "-")
+        if bool(new_opt_out) != bool(c.opt_out):
+            store.set_opt_out(c.email, bool(new_opt_out))
+            opt_out_changed = True
+    if opt_out_changed:
+        st.rerun()
 
     st.subheader("레코드 삭제")
     delete_labels = {
@@ -698,6 +736,8 @@ def page_creators() -> None:
 
     st.markdown(f"**채널:** [{creator.channel_title}]({creator.channel_url})")
     st.markdown(f"**이메일:** `{creator.email}` · 발송수 **{creator.send_count}**")
+    if creator.opt_out:
+        st.warning("참여 거부된 크리에이터입니다. 메일 발송이 차단됩니다.")
 
     mails = store.load_mails(email=creator.email)
     if mails:
@@ -717,7 +757,12 @@ def page_creators() -> None:
             hide_index=True,
         )
 
-    if st.button("이 크리에이터에게 메일 작성", type="primary"):
+    compose_disabled = bool(creator.opt_out)
+    if st.button(
+        "참여 거부 크리에이터" if compose_disabled else "이 크리에이터에게 메일 작성",
+        type="primary",
+        disabled=compose_disabled,
+    ):
         channel = ChannelCandidate(
             channel_id=creator.channel_id,
             title=creator.channel_title,

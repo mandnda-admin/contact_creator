@@ -77,6 +77,40 @@ def test_delete_creators_removes_creator_and_mails(tmp_path: Path):
     assert len(store.load_mails(email="b@example.com")) == 1
 
 
+def test_opt_out_blocks_send_and_persists(tmp_path: Path):
+    store = CreatorStore(tmp_path / "creators.csv", tmp_path / "mails.csv")
+    channel = ChannelCandidate(
+        channel_id="c1",
+        title="특촬특급",
+        channel_url="https://www.youtube.com/@tokusatsutokkyu",
+        emails=["biz@example.com"],
+    )
+    store.record_sent_mail(channel, subject="첫 메일", body_vars={"x": "1"})
+    assert store.is_opted_out("biz@example.com") is False
+
+    updated = store.set_opt_out("biz@example.com", True)
+    assert updated is not None
+    assert updated.opt_out is True
+    assert store.is_opted_out("biz@example.com") is True
+
+    reloaded = store.load_creators()
+    assert reloaded[0].opt_out is True
+
+    try:
+        store.record_sent_mail(channel, subject="차단되어야 함", body_vars={"x": "2"})
+        assert False, "expected ValueError for opted-out creator"
+    except ValueError as exc:
+        assert "참여 거부" in str(exc)
+
+    store.set_opt_out("biz@example.com", False)
+    assert store.is_opted_out("biz@example.com") is False
+    creator, mail = store.record_sent_mail(
+        channel, subject="다시 발송", body_vars={"x": "3"}
+    )
+    assert creator.send_count == 2
+    assert mail.subject == "다시 발송"
+
+
 def test_normalize_notion_id():
     from contact_creator.notion_sync import normalize_notion_id
 

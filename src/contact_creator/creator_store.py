@@ -13,6 +13,13 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
+def _parse_bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    text = str(value or "").strip().lower()
+    return text in {"1", "true", "yes", "y", "on", "참", "거부"}
+
+
 @dataclass
 class CreatorRecord:
     channel_id: str
@@ -22,6 +29,7 @@ class CreatorRecord:
     send_count: int = 0
     created_at: str = ""
     updated_at: str = ""
+    opt_out: bool = False  # 참여 거부
 
 
 @dataclass
@@ -52,6 +60,7 @@ class CreatorStore:
         "send_count",
         "created_at",
         "updated_at",
+        "opt_out",
     ]
     MAIL_FIELDS = [
         "email",
@@ -102,6 +111,7 @@ class CreatorStore:
                 send_count=0,
                 created_at=now,
                 updated_at=now,
+                opt_out=False,
             )
             creators.append(creator)
         else:
@@ -110,6 +120,10 @@ class CreatorStore:
             creator.channel_url = channel.channel_url or creator.channel_url
             creator.channel_id = channel.channel_id or creator.channel_id
             creator.email = email
+            if creator.opt_out:
+                raise ValueError(
+                    f"참여 거부 크리에이터에게는 메일을 발송할 수 없습니다: {email}"
+                )
 
         next_index = self.next_mail_index(email)
         mail = CreatorMailRecord(
@@ -145,9 +159,35 @@ class CreatorStore:
                         send_count=int(row.get("send_count") or 0),
                         created_at=row.get("created_at") or "",
                         updated_at=row.get("updated_at") or "",
+                        opt_out=_parse_bool(row.get("opt_out")),
                     )
                 )
         return rows
+
+    def is_opted_out(self, email: str) -> bool:
+        if not email:
+            return False
+        email_l = email.lower().strip()
+        for creator in self.load_creators():
+            if creator.email.lower() == email_l:
+                return bool(creator.opt_out)
+        return False
+
+    def set_opt_out(self, email: str, opt_out: bool) -> CreatorRecord | None:
+        """참여 거부 on/off. 해당 이메일이 없으면 None."""
+        creators = self.load_creators()
+        email_l = email.lower().strip()
+        target = None
+        for creator in creators:
+            if creator.email.lower() == email_l:
+                target = creator
+                break
+        if target is None:
+            return None
+        target.opt_out = bool(opt_out)
+        target.updated_at = _now_iso()
+        self._write_creators(creators)
+        return target
 
     def load_mails(self, email: str | None = None) -> list[CreatorMailRecord]:
         if not self.mails_path.exists():
@@ -255,6 +295,7 @@ class CreatorStore:
                         "send_count": creator.send_count,
                         "created_at": creator.created_at,
                         "updated_at": creator.updated_at,
+                        "opt_out": "true" if creator.opt_out else "false",
                     }
                 )
 
