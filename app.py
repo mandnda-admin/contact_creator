@@ -258,7 +258,7 @@ def page_search() -> None:
     with st.form("search_form"):
         col1, col2, col3 = st.columns(3)
         with col1:
-            keyword = st.text_input("키워드", value="스파이더맨")
+            keyword = st.text_input("키워드", value="")
             days = st.number_input("최근 N일", min_value=1, value=3, step=1)
         with col2:
             min_views = st.number_input("최소 조회수", min_value=0, value=1000, step=1000)
