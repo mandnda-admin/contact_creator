@@ -1,6 +1,15 @@
 # contact_creator
 
-YouTube에서 채널을 검색하고, 구독자 수·국가·키워드 등 조건으로 필터링한 뒤, 채널 소개글에서 찾은 contact 이메일로 협업 메일을 보내는 CLI입니다.
+YouTube에서 채널을 검색·필터하고, 협업 메일을 작성·발송하는 CLI + 웹 GUI입니다.
+
+## 개인 사용자
+
+**혼자 PC에서 쓰는 경우 → [`사용법.md`](사용법.md) 를 보세요.**
+
+Windows: `설치.bat` → `.env`에 키 입력 → `Gmail인증.bat` → `시작_GUI.bat`  
+Mac/Linux: `./설치.sh` → `.env` 편집 → `./scripts/gmail-auth.sh` → `./시작_GUI.sh`
+
+다른 사람에게 zip으로 넘길 때 → [`배포가이드.md`](배포가이드.md)
 
 ## 기능
 
@@ -11,7 +20,7 @@ YouTube에서 채널을 검색하고, 구독자 수·국가·키워드 등 조�
 5. **이메일 추출** — 채널 설명/브랜딩 텍스트에서 주소 파싱
 6. **발송** — Jinja 템플릿으로 개인화된 메일 작성 (기본값: dry-run)
 7. **Gmail + Mailsuite** — Gmail Draft 생성 후 Chrome Mailsuite로 추적/예약 발송
-8. **크리에이터 현황** — 발송 레코드 삭제, Notion DB 동기화
+8. **크리에이터 현황** — 발송 레코드 삭제, 참여 거부, Notion DB 동기화
 
 ## 준비물
 
@@ -24,7 +33,7 @@ YouTube에서 채널을 검색하고, 구독자 수·국가·키워드 등 조�
 
 ## 웹 GUI (Streamlit)
 
-CLI와 같은 모듈을 쓰는 웹 UI입니다.
+개인 사용은 위의 `시작_GUI.bat` / `시작_GUI.sh` 를 권장합니다. 개발용 수동 실행:
 
 ```bash
 source .venv/bin/activate
@@ -36,7 +45,7 @@ streamlit run app.py
 
 1. **콘텐츠 검색** — 키워드 검색 → 영상 선택 → Gemini 요약 → 메일 작성하기  
 2. **메일 작성/발송** — 수신 메일·채널명 수정 → 제목/내용 입력 → 다듬기 → **Gmail+Mailsuite 발송(기본)**  
-3. **크리에이터 현황** — 발송 목록 조회/삭제 · Notion 동기화 · 추가 메일 작성 (Flow 2)
+3. **크리에이터 현황** — 발송 목록 조회/삭제 · 참여 거부 · Notion 동기화 · 추가 메일 작성
 
 `.env`(YouTube/Gemini/Gmail OAuth/Notion)가 필요합니다. SMTP 직접 발송은 현재 비활성화되어 있습니다.
 
