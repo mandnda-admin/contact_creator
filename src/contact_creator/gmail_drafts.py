@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import sys
 from dataclasses import dataclass
 from email.message import EmailMessage
 from pathlib import Path
@@ -22,6 +24,24 @@ GMAIL_SCOPES = [
     "https://www.googleapis.com/auth/gmail.compose",
     "https://www.googleapis.com/auth/gmail.modify",
 ]
+
+
+def default_open_browser() -> bool:
+    """개인 PC에서는 브라우저 OAuth를 기본으로 연다.
+
+    Cloud Agent / CI / DISPLAY 없는 Linux 는 수동 코드 인증으로 둔다.
+    CONTACT_CREATOR_GMAIL_BROWSER=1|0 으로 강제할 수 있다.
+    """
+    override = os.environ.get("CONTACT_CREATOR_GMAIL_BROWSER", "").strip().lower()
+    if override in {"1", "true", "yes", "on"}:
+        return True
+    if override in {"0", "false", "no", "off"}:
+        return False
+    if os.environ.get("CURSOR_AGENT") or os.environ.get("CI"):
+        return False
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        return False
+    return True
 
 
 @dataclass
@@ -65,9 +85,12 @@ class GmailDraftClient:
     def authorize(
         self,
         *,
-        open_browser: bool = True,
+        open_browser: bool | None = None,
         auth_code: str | None = None,
     ) -> Credentials:
+        if open_browser is None:
+            open_browser = default_open_browser()
+
         creds: Credentials | None = None
         if self.token_path.exists():
             creds = Credentials.from_authorized_user_file(
@@ -93,6 +116,7 @@ class GmailDraftClient:
             str(self.client_secrets), GMAIL_SCOPES
         )
         if open_browser:
+            # 개인 PC: 로컬 서버 + 기본 브라우저로 OAuth 완료
             creds = flow.run_local_server(port=0)
             self._save_token(creds)
             return creds
@@ -170,8 +194,8 @@ class GmailDraftClient:
 
     def service(self):
         if self._service is None:
-            # 기존 토큰이 있으면 사용. 없으면 ManualAuthRequired.
-            creds = self.authorize(open_browser=False)
+            # 개인 PC에서는 브라우저 OAuth, Cloud/CI에서는 수동 인증.
+            creds = self.authorize(open_browser=default_open_browser())
             self._service = build("gmail", "v1", credentials=creds)
         return self._service
 
