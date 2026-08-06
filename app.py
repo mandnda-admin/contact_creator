@@ -775,7 +775,22 @@ def page_compose() -> None:
                     st.session_state.page = "creators"
                     st.rerun()
         except Exception as exc:  # noqa: BLE001
-            st.error(f"Gmail/Mailsuite 처리 실패: {exc}")
+            from contact_creator.gmail_drafts import ManualAuthRequired
+
+            if isinstance(exc, ManualAuthRequired):
+                st.error(
+                    "Gmail 인증이 필요합니다. "
+                    "개인 PC에서는 `Gmail인증.bat`(또는 `./scripts/gmail-auth.sh`)을 "
+                    "먼저 실행해 브라우저에서 로그인해 주세요."
+                )
+                st.markdown(f"[Google 로그인 열기]({exc.auth_url})")
+                st.code(
+                    "Windows: Gmail인증.bat\n"
+                    "Mac/Linux: ./scripts/gmail-auth.sh\n"
+                    "수동 완료: contact-creator gmail-auth --code <코드>"
+                )
+            else:
+                st.error(f"Gmail/Mailsuite 처리 실패: {exc}")
 
         # --- SMTP 직접 발송 (비활성화) ---
         # try:

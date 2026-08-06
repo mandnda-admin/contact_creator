@@ -900,25 +900,33 @@ def gmail_auth(
         "--code",
         help="브라우저 로그인 후 받은 authorization code (또는 redirect URL 전체)",
     ),
-    open_browser: bool = typer.Option(
-        False,
+    open_browser: Optional[bool] = typer.Option(
+        None,
         "--browser/--no-browser",
-        help="로컬 브라우저 자동 오픈 (Cloud Agent에서는 기본 비활성)",
+        help=(
+            "로컬 브라우저 자동 오픈 "
+            "(미지정 시 개인 PC=켜짐, Cloud/CI=꺼짐)"
+        ),
     ),
 ) -> None:
     """Gmail Draft API용 OAuth 로그인 (최초 1회)."""
     settings = get_settings()
-    from contact_creator.gmail_drafts import GmailDraftClient, ManualAuthRequired
+    from contact_creator.gmail_drafts import (
+        GmailDraftClient,
+        ManualAuthRequired,
+        default_open_browser,
+    )
 
     secrets = client_secrets or Path(settings.gmail_client_secrets)
     token = token_path or Path(settings.gmail_token_path)
     client = GmailDraftClient(client_secrets=secrets, token_path=token)
+    use_browser = default_open_browser() if open_browser is None else open_browser
 
     try:
         if code:
             creds = client.complete_manual_auth(code)
         else:
-            creds = client.authorize(open_browser=open_browser)
+            creds = client.authorize(open_browser=use_browser)
     except ManualAuthRequired as exc:
         console.print(
             Panel(
