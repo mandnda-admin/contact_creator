@@ -594,15 +594,23 @@ def page_compose() -> None:
     st.info(f"예약 규칙: {format_schedule_ko(decision)}")
     st.caption(
         "Gmail Draft를 만든 뒤, 로컬 Chrome의 MailSuite로 예약/발송합니다. "
-        "Cloud Agent GUI는 PC Chrome(127.0.0.1:9222)에 직접 연결할 수 없으므로 "
-        "기본은 Draft 생성 + 수동 예약입니다."
+        "로컬 PC에서는 아래 자동화를 켠 채 Chrome디버그.bat 으로 Chrome을 먼저 실행하세요."
     )
+    # Cloud Agent 등에서는 기본 OFF, 개인 PC Streamlit은 기본 ON
+    _default_browser = True
+    try:
+        import os
+
+        if os.environ.get("CURSOR_AGENT") or os.environ.get("CI"):
+            _default_browser = False
+    except Exception:  # noqa: BLE001
+        _default_browser = True
     run_browser = st.checkbox(
         "Chrome 자동화로 Mailsuite 예약까지 실행 (로컬 Streamlit에서만 가능)",
-        value=False,
+        value=_default_browser,
         help=(
-            "Cloud Agent에서는 PC의 Chrome에 연결되지 않습니다. "
-            "로컬에서 streamlit run app.py 를 실행할 때만 켜세요."
+            "로컬에서 streamlit/시작_GUI 를 실행하고 Chrome디버그.bat 으로 "
+            "Chrome(9222)을 켠 뒤 사용하세요. Cloud Agent에서는 끄세요."
         ),
     )
     headed_fallback = False

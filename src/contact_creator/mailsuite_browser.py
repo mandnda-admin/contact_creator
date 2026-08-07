@@ -8,13 +8,23 @@ Playwright(CDP)로 접속해 작성창에서 「Mailsuite schedule send」를 �
 2. Chrome을 디버깅 포트로 실행:
 
    Google Chrome --remote-debugging-port=9222 --user-data-dir=...
+
+Windows + Streamlit 에서는 Playwright 드라이버 subprocess 가
+SelectorEventLoop 와 충돌하므로(NotImplementedError), 별도 프로세스에서 실행한다.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
+import os
 import re
+import subprocess
+import sys
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from contact_creator.schedule_time import ScheduleDecision
@@ -37,6 +47,120 @@ def schedule_draft_with_mailsuite(
     user_data_dir: str | None = None,
 ) -> MailSuiteScheduleResult:
     """Draft URL을 열고 MailSuite로 예약(또는 즉시 추적 발송)한다."""
+    payload = {
+        "draft_url": draft_url,
+        "should_schedule": bool(decision.should_schedule and decision.send_at),
+        "send_at": decision.send_at.isoformat() if decision.send_at else None,
+        "cdp_url": cdp_url,
+        "timeout_ms": int(timeout_ms),
+        "headed_fallback": bool(headed_fallback),
+        "user_data_dir": user_data_dir or "",
+    }
+    try:
+        if _should_isolate_playwright():
+            raw = _run_playwright_job_subprocess(payload)
+        else:
+            raw = _run_playwright_job(payload)
+    except Exception as exc:  # noqa: BLE001
+        return MailSuiteScheduleResult(
+            status="failed",
+            detail=_format_playwright_error(exc),
+            send_at=decision.send_at,
+        )
+
+    send_at = decision.send_at
+    if raw.get("send_at"):
+        try:
+            send_at = datetime.fromisoformat(str(raw["send_at"]))
+        except ValueError:
+            send_at = decision.send_at
+    return MailSuiteScheduleResult(
+        status=str(raw.get("status") or "failed"),
+        detail=str(raw.get("detail") or ""),
+        send_at=send_at,
+    )
+
+
+def _should_isolate_playwright() -> bool:
+    """Streamlit/Windows SelectorEventLoop 충돌을 피하기 위해 분리 실행."""
+    override = os.environ.get("CONTACT_CREATOR_PLAYWRIGHT_ISOLATE", "").strip().lower()
+    if override in {"1", "true", "yes", "on"}:
+        return True
+    if override in {"0", "false", "no", "off"}:
+        return False
+    if sys.platform == "win32":
+        return True
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
+def _format_playwright_error(exc: BaseException) -> str:
+    msg = str(exc) or exc.__class__.__name__
+    if isinstance(exc, NotImplementedError) or "NotImplementedError" in msg:
+        return (
+            "Windows에서 Playwright 드라이버를 시작하지 못했습니다 "
+            f"({msg}). Streamlit과 이벤트 루프가 충돌했을 수 있습니다. "
+            "최신 zip으로 업데이트했는지 확인하고, Chrome을 Chrome디버그.bat 으로 "
+            "띄운 뒤 다시 시도하세요."
+        )
+    return msg
+
+
+def _run_playwright_job_subprocess(payload: dict[str, Any]) -> dict[str, Any]:
+    with tempfile.TemporaryDirectory(prefix="cc-mailsuite-") as tmp:
+        in_path = Path(tmp) / "job.json"
+        out_path = Path(tmp) / "result.json"
+        in_path.write_text(
+            json.dumps(payload, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        env = os.environ.copy()
+        # Child process: force Proactor on Windows before Playwright starts.
+        env["CONTACT_CREATOR_PLAYWRIGHT_CHILD"] = "1"
+        cmd = [
+            sys.executable,
+            "-m",
+            "contact_creator.mailsuite_browser",
+            str(in_path),
+            str(out_path),
+        ]
+        completed = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            check=False,
+        )
+        if out_path.exists():
+            return json.loads(out_path.read_text(encoding="utf-8"))
+        stderr = (completed.stderr or completed.stdout or "").strip()
+        raise RuntimeError(
+            f"Mailsuite Playwright 자식 프로세스 실패 "
+            f"(exit={completed.returncode}). {stderr[:800]}"
+        )
+
+
+def _prepare_windows_event_loop() -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        loop = asyncio.ProactorEventLoop()
+        asyncio.set_event_loop(loop)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _run_playwright_job(payload: dict[str, Any]) -> dict[str, Any]:
+    _prepare_windows_event_loop()
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
@@ -44,6 +168,15 @@ def schedule_draft_with_mailsuite(
             "playwright가 필요합니다. "
             "pip install 'contact-creator[mailsuite]' && playwright install chrome"
         ) from exc
+
+    draft_url = str(payload["draft_url"])
+    should_schedule = bool(payload.get("should_schedule"))
+    send_at_raw = payload.get("send_at")
+    send_at = datetime.fromisoformat(send_at_raw) if send_at_raw else None
+    cdp_url = str(payload.get("cdp_url") or "http://127.0.0.1:9222")
+    timeout_ms = int(payload.get("timeout_ms") or 90_000)
+    headed_fallback = bool(payload.get("headed_fallback"))
+    user_data_dir = str(payload.get("user_data_dir") or "") or None
 
     with sync_playwright() as playwright:
         browser = None
@@ -59,14 +192,14 @@ def schedule_draft_with_mailsuite(
                 if not headed_fallback:
                     raise RuntimeError(
                         f"Chrome CDP 연결 실패 ({cdp_url}).\n"
-                        "이 GUI가 Cloud/원격에서 실행 중이면 PC의 Chrome(127.0.0.1:9222)에 "
-                        "연결할 수 없습니다. 「Chrome 자동화」를 끄고 Draft만 만든 뒤 "
-                        "로컬 Chrome에서 초안을 열어 MailSuite로 예약하세요.\n"
-                        "로컬에서 Streamlit까지 같이 실행하는 경우에만 CDP 자동화가 동작합니다."
+                        "로컬에서 Chrome디버그.bat 으로 Chrome을 먼저 띄운 뒤 "
+                        "다시 시도하세요. Cloud/원격 GUI에서는 PC Chrome에 "
+                        "직접 연결할 수 없습니다."
                     )
                 if not user_data_dir:
                     raise RuntimeError(
-                        "headed fallback에는 --chrome-user-data-dir 가 필요합니다."
+                        "headed fallback에는 Chrome 프로필 경로"
+                        "(MAILSUITE_CHROME_USER_DATA_DIR)가 필요합니다."
                     )
                 context = playwright.chromium.launch_persistent_context(
                     user_data_dir,
@@ -81,30 +214,30 @@ def schedule_draft_with_mailsuite(
             page.wait_for_timeout(2500)
             _wait_for_compose(page, timeout_ms=timeout_ms)
 
-            if decision.should_schedule and decision.send_at is not None:
+            if should_schedule and send_at is not None:
                 _click_mailsuite_schedule(page)
-                _pick_custom_datetime(page, decision.send_at)
-                return MailSuiteScheduleResult(
-                    status="scheduled",
-                    detail=(
+                _pick_custom_datetime(page, send_at)
+                return {
+                    "status": "scheduled",
+                    "detail": (
                         "Mailsuite schedule send 완료. "
                         "Gmail 왼쪽 메뉴의 Mailsuite scheduled 탭에서 확인하세요."
                     ),
-                    send_at=decision.send_at,
-                )
+                    "send_at": send_at.isoformat(),
+                }
 
             _click_send(page)
-            return MailSuiteScheduleResult(
-                status="sent",
-                detail="업무 시간이므로 MailSuite 추적 즉시 발송을 시도했습니다.",
-                send_at=None,
-            )
+            return {
+                "status": "sent",
+                "detail": "업무 시간이므로 MailSuite 추적 즉시 발송을 시도했습니다.",
+                "send_at": None,
+            }
         except Exception as exc:  # noqa: BLE001
-            return MailSuiteScheduleResult(
-                status="failed",
-                detail=str(exc),
-                send_at=decision.send_at,
-            )
+            return {
+                "status": "failed",
+                "detail": _format_playwright_error(exc),
+                "send_at": send_at.isoformat() if send_at else None,
+            }
         finally:
             if owns_context and context is not None:
                 try:
@@ -267,3 +400,26 @@ def _click_send(page: Any) -> None:
         page.wait_for_timeout(1500)
         return
     raise RuntimeError("Gmail Send 버튼을 찾지 못했습니다.")
+
+
+def _subprocess_main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 2:
+        print(
+            "usage: python -m contact_creator.mailsuite_browser <in.json> <out.json>",
+            file=sys.stderr,
+        )
+        return 2
+    in_path = Path(args[0])
+    out_path = Path(args[1])
+    payload = json.loads(in_path.read_text(encoding="utf-8"))
+    result = _run_playwright_job(payload)
+    out_path.write_text(
+        json.dumps(result, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return 0 if result.get("status") != "failed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(_subprocess_main())
