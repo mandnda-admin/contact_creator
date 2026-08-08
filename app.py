@@ -594,8 +594,8 @@ def page_compose() -> None:
     st.info(f"예약 규칙: {format_schedule_ko(decision)}")
     st.caption(
         "Gmail Draft를 만든 뒤, 로컬 Chrome의 MailSuite로 예약/발송합니다. "
-        "① Chrome을 모두 종료 → ② Chrome디버그.bat 실행(MailSuite 있는 프로필) → "
-        "③ 아래 자동화 ON 후 발송."
+        "① Chrome 모두 종료 → ② Chrome디버그.bat (MailSuite : detected 확인) → "
+        "③ 열린 Gmail에 MailSuite 아이콘 확인 → ④ 자동화 ON 후 발송."
     )
     # Cloud Agent 등에서는 기본 OFF, 개인 PC Streamlit은 기본 ON
     _default_browser = True
