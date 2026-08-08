@@ -185,34 +185,43 @@ def _run_playwright_job(payload: dict[str, Any]) -> dict[str, Any]:
         try:
             try:
                 browser = playwright.chromium.connect_over_cdp(cdp_url)
-                context = (
-                    browser.contexts[0] if browser.contexts else browser.new_context()
-                )
-            except Exception:
+                # 확장(MailSuite)은 기본 컨텍스트에만 있다. new_context() 금지.
+                if not browser.contexts:
+                    raise RuntimeError(
+                        "CDP로 연결된 Chrome에 기본 컨텍스트가 없습니다. "
+                        "Chrome디버그.bat 으로 Chrome을 다시 실행하세요."
+                    )
+                context = browser.contexts[0]
+            except Exception as cdp_exc:
                 if not headed_fallback:
                     raise RuntimeError(
-                        f"Chrome CDP 연결 실패 ({cdp_url}).\n"
-                        "로컬에서 Chrome디버그.bat 으로 Chrome을 먼저 띄운 뒤 "
-                        "다시 시도하세요. Cloud/원격 GUI에서는 PC Chrome에 "
-                        "직접 연결할 수 없습니다."
-                    )
+                        f"Chrome CDP 연결 실패 ({cdp_url}): {cdp_exc}\n"
+                        "1) Chrome을 모두 종료\n"
+                        "2) Chrome디버그.bat 실행 (MailSuite 있는 프로필)\n"
+                        "3) 열린 Gmail에 MailSuite 아이콘이 보이는지 확인 후 재시도"
+                    ) from cdp_exc
                 if not user_data_dir:
                     raise RuntimeError(
                         "headed fallback에는 Chrome 프로필 경로"
                         "(MAILSUITE_CHROME_USER_DATA_DIR)가 필요합니다."
-                    )
+                    ) from cdp_exc
+                # persistent context 는 User Data 루트가 아니라 profile path 일 수 있음
                 context = playwright.chromium.launch_persistent_context(
                     user_data_dir,
                     channel="chrome",
                     headless=False,
-                    args=["--disable-blink-features=AutomationControlled"],
+                    args=[
+                        "--disable-blink-features=AutomationControlled",
+                        "--enable-extensions",
+                    ],
+                    ignore_default_args=["--disable-extensions"],
                 )
                 owns_context = True
 
-            page = context.new_page()
-            page.goto(draft_url, wait_until="domcontentloaded", timeout=timeout_ms)
+            page = _open_draft_page(context, draft_url, timeout_ms=timeout_ms)
             page.wait_for_timeout(2500)
             _wait_for_compose(page, timeout_ms=timeout_ms)
+            _assert_mailsuite_available(page)
 
             if should_schedule and send_at is not None:
                 _click_mailsuite_schedule(page)
@@ -244,6 +253,61 @@ def _run_playwright_job(payload: dict[str, Any]) -> dict[str, Any]:
                     context.close()
                 except Exception:  # noqa: BLE001
                     pass
+
+
+def _open_draft_page(context: Any, draft_url: str, *, timeout_ms: int) -> Any:
+    """기본 컨텍스트에서 초안을 연다 (확장 유지)."""
+    # 기존 빈 about:blank 탭이 있으면 재사용
+    for page in list(getattr(context, "pages", []) or []):
+        try:
+            url = (page.url or "").lower()
+        except Exception:  # noqa: BLE001
+            continue
+        if url in {"", "about:blank", "chrome://newtab/", "chrome://new-tab-page/"}:
+            page.goto(draft_url, wait_until="domcontentloaded", timeout=timeout_ms)
+            return page
+    page = context.new_page()
+    page.goto(draft_url, wait_until="domcontentloaded", timeout=timeout_ms)
+    return page
+
+
+def _assert_mailsuite_available(page: Any) -> None:
+    """Send 메뉴에 Mailsuite 항목이 있는지 빠르게 확인한다."""
+    # 작성창이 뜬 뒤 확장 주입을 조금 기다림
+    page.wait_for_timeout(1500)
+    markers = page.get_by_text(
+        re.compile(r"Mailsuite|Mailtrack|schedule\s*send|예약\s*전송", re.I)
+    )
+    # 메뉴를 열기 전에는 안 보일 수 있으므로, 없으면 드롭다운만 열어 재확인
+    if markers.count() > 0:
+        return
+    split_selectors = [
+        "div[role='dialog'] div[aria-label*='More send options']",
+        "div[role='dialog'] div[data-tooltip*='More send options']",
+        "div[role='dialog'] div[aria-label*='추가 전송 옵션']",
+        "div[role='dialog'] div[data-tooltip*='전송 옵션']",
+    ]
+    for selector in split_selectors:
+        loc = page.locator(selector).first
+        if loc.count() > 0:
+            loc.click(timeout=3000)
+            page.wait_for_timeout(600)
+            break
+    if page.get_by_text(re.compile(r"Mailsuite|Mailtrack|schedule\s*send", re.I)).count() > 0:
+        # 메뉴를 다시 닫아 이후 클릭 로직이 열 수 있게 Escape
+        try:
+            page.keyboard.press("Escape")
+        except Exception:  # noqa: BLE001
+            pass
+        return
+    raise RuntimeError(
+        "이 Chrome/Gmail 창에 MailSuite 확장이 보이지 않습니다.\n"
+        "1) Chrome을 모두 종료\n"
+        "2) Chrome디버그.bat 재실행\n"
+        "3) 열린 창에서 MailSuite(Mailtrack) 아이콘/확장이 활성화인지 확인\n"
+        "4) 확장이 다른 Chrome 프로필에만 있다면, 그 프로필로 디버그 실행되도록 "
+        "CONTACT_CREATOR_CHROME_PROFILE_DIRECTORY 를 설정하세요."
+    )
 
 
 def _wait_for_compose(page: Any, *, timeout_ms: int) -> None:

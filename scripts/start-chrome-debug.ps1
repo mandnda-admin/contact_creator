@@ -1,12 +1,12 @@
 # Start Chrome with remote debugging for MailSuite automation.
 # IMPORTANT: Close ALL Chrome windows first.
-# Default: your normal Chrome profile (where MailSuite is installed).
-# Isolated empty profile: set CONTACT_CREATOR_CHROME_PROFILE=isolated
+# Uses the real Chrome profile that already has MailSuite installed.
 $ErrorActionPreference = "Stop"
 $Port = 9222
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 
 function Read-DotEnvValue([string]$Key) {
-    $envFile = Join-Path (Resolve-Path (Join-Path $PSScriptRoot "..")).Path ".env"
+    $envFile = Join-Path $Root ".env"
     if (-not (Test-Path $envFile)) { return $null }
     foreach ($line in Get-Content -LiteralPath $envFile -Encoding UTF8) {
         $trim = $line.Trim()
@@ -30,30 +30,6 @@ if (-not $chrome) {
     exit 1
 }
 
-$defaultProfile = Join-Path $env:LOCALAPPDATA "Google\Chrome\User Data"
-$isolatedProfile = Join-Path $env:LOCALAPPDATA "contact-creator-chrome"
-
-$fromEnv = $env:MAILSUITE_CHROME_USER_DATA_DIR
-if (-not $fromEnv) { $fromEnv = $env:CONTACT_CREATOR_CHROME_USER_DATA_DIR }
-if (-not $fromEnv) { $fromEnv = Read-DotEnvValue "MAILSUITE_CHROME_USER_DATA_DIR" }
-
-$mode = $env:CONTACT_CREATOR_CHROME_PROFILE
-if (-not $mode) { $mode = "default" }
-
-if ($fromEnv) {
-    $Profile = $fromEnv
-    $modeLabel = "custom (.env / env)"
-} elseif ($mode -eq "isolated") {
-    $Profile = $isolatedProfile
-    $modeLabel = "isolated (MailSuite must be installed in THIS profile)"
-} else {
-    $Profile = $defaultProfile
-    $modeLabel = "default Chrome profile (recommended)"
-}
-
-New-Item -ItemType Directory -Force -Path $Profile | Out-Null
-
-# Fail fast if Chrome is already running (remote debugging won't attach cleanly).
 $running = Get-Process -Name "chrome" -ErrorAction SilentlyContinue
 if ($running) {
     Write-Host "ERROR: Chrome is already running." -ForegroundColor Red
@@ -61,18 +37,58 @@ if ($running) {
     exit 1
 }
 
+$defaultUserData = Join-Path $env:LOCALAPPDATA "Google\Chrome\User Data"
+$userData = $env:MAILSUITE_CHROME_USER_DATA_DIR
+if (-not $userData) { $userData = $env:CONTACT_CREATOR_CHROME_USER_DATA_DIR }
+if (-not $userData) { $userData = Read-DotEnvValue "MAILSUITE_CHROME_USER_DATA_DIR" }
+if (-not $userData) { $userData = $defaultUserData }
+
+$profileDir = $env:CONTACT_CREATOR_CHROME_PROFILE_DIRECTORY
+$hasMailSuite = $false
+
+# Detect profile that already has MailSuite extension files.
+$py = Join-Path $Root ".venv\Scripts\python.exe"
+if (-not (Test-Path $py)) { $py = "python" }
+try {
+    $jsonText = & $py -m contact_creator.chrome_profile "$userData" 2>$null
+    if ($jsonText) {
+        $info = $jsonText | ConvertFrom-Json
+        if ($info.profile_directory) {
+            if (-not $profileDir) { $profileDir = [string]$info.profile_directory }
+            $hasMailSuite = [bool]$info.has_mailsuite
+            if ($info.user_data_dir) { $userData = [string]$info.user_data_dir }
+        }
+    }
+} catch {
+    # ignore detection failures; fall back below
+}
+
+if (-not $profileDir) { $profileDir = "Default" }
+
 Write-Host "Chrome debug mode (port $Port)"
-Write-Host "Profile mode: $modeLabel"
-Write-Host "Profile path: $Profile"
+Write-Host "User data : $userData"
+Write-Host "Profile   : $profileDir"
+if ($hasMailSuite) {
+    Write-Host "MailSuite : detected in this profile" -ForegroundColor Green
+} else {
+    Write-Host "MailSuite : NOT detected in this profile" -ForegroundColor Yellow
+    Write-Host "  -> After Chrome opens, install MailSuite from Chrome Web Store," -ForegroundColor Yellow
+    Write-Host "     or set CONTACT_CREATOR_CHROME_PROFILE_DIRECTORY to the profile that has it." -ForegroundColor Yellow
+}
 Write-Host ""
-Write-Host "Checklist before sending from GUI:" -ForegroundColor Cyan
-Write-Host "  1) This Chrome window must have MailSuite extension installed"
-Write-Host "  2) Log in to Gmail in this Chrome"
-Write-Host "  3) Keep this Chrome open, then click Gmail로 보내기 in the GUI"
+Write-Host "Do NOT use a blank/automation-only Chrome window." -ForegroundColor Cyan
+Write-Host "Keep this Chrome open, confirm MailSuite icon in Gmail, then send from GUI." -ForegroundColor Cyan
 Write-Host ""
 
-Start-Process -FilePath $chrome -ArgumentList @(
+# Critical: do NOT invent a separate empty user-data-dir.
+# Pass the real User Data path + profile-directory so extensions load.
+$extUrl = "https://chromewebstore.google.com/detail/email-tracker-by-mailtrac/ndnaehgpjlnokgebbaldlmgkapkpjkkb"
+$args = @(
     "--remote-debugging-port=$Port",
-    "--user-data-dir=$Profile",
-    "https://mail.google.com"
+    "--user-data-dir=$userData",
+    "--profile-directory=$profileDir",
+    "--disable-features=RendererCodeIntegrity",
+    "https://mail.google.com",
+    $extUrl
 )
+Start-Process -FilePath $chrome -ArgumentList $args
