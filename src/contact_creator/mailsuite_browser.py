@@ -309,7 +309,9 @@ def _click_mailsuite_schedule(page: Any) -> None:
             return
     raise RuntimeError(
         "「Mailsuite schedule send」 메뉴를 찾지 못했습니다. "
-        "Chrome에 Mailsuite 확장이 설치·활성화되어 있는지 확인하세요."
+        "Chrome디버그.bat 으로 연 Chrome에 Mailsuite 확장이 설치·활성화되어 있는지, "
+        "Gmail에 로그인되어 있는지 확인하세요. "
+        "(빈 contact-creator-chrome 프로필이 아니라 평소 Chrome 프로필을 써야 합니다.)"
     )
 
 
