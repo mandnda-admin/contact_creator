@@ -54,6 +54,7 @@ def push_to_gmail_mailsuite(
         subject=subject,
         body=body,
         from_email=settings.smtp_from or settings.smtp_user or None,
+        html=True,  # MailSuite tracking requires HTML body
     )
     # 계정 인덱스를 설정값에 맞게 URL 재작성
     draft.open_url = draft_open_url(
