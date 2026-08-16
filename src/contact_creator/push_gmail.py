@@ -54,6 +54,7 @@ def push_to_gmail_mailsuite(
         subject=subject,
         body=body,
         from_email=settings.smtp_from or settings.smtp_user or None,
+        html=True,  # MailSuite tracking requires HTML body
     )
     # 계정 인덱스를 설정값에 맞게 URL 재작성
     draft.open_url = draft_open_url(
@@ -62,13 +63,21 @@ def push_to_gmail_mailsuite(
 
     schedule_result: MailSuiteScheduleResult | None = None
     if run_browser:
-        schedule_result = schedule_draft_with_mailsuite(
-            draft_url=draft.open_url,
-            decision=decision,
-            cdp_url=settings.mailsuite_cdp_url,
-            headed_fallback=headed_fallback,
-            user_data_dir=settings.mailsuite_chrome_user_data_dir or None,
-        )
+        try:
+            schedule_result = schedule_draft_with_mailsuite(
+                draft_url=draft.open_url,
+                decision=decision,
+                cdp_url=settings.mailsuite_cdp_url,
+                headed_fallback=headed_fallback,
+                user_data_dir=settings.mailsuite_chrome_user_data_dir or None,
+            )
+        except Exception as exc:  # noqa: BLE001
+            # Draft는 이미 생성됨. 자동화 예외가 전체 발송 흐름을 깨지 않게 한다.
+            schedule_result = MailSuiteScheduleResult(
+                status="failed",
+                detail=str(exc),
+                send_at=decision.send_at,
+            )
 
     if decision.should_schedule and decision.send_at is not None:
         stamp = decision.send_at.strftime("%Y-%m-%d %H:%M")

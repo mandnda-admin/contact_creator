@@ -2,12 +2,18 @@
 
 Mailsuite는 Chrome 확장이 Gmail 작성창에 개입해야 추적·예약이 되므로,
 CLI에서는 Draft를 만든 뒤 브라우저 자동화로 MailSuite Schedule Send를 호출한다.
+
+MailSuite 추적 픽셀은 HTML 본문에만 주입되므로, Draft 기본값은
+text/plain + text/html multipart 로 만든다.
 """
 
 from __future__ import annotations
 
 import base64
+import html
 import json
+import os
+import sys
 from dataclasses import dataclass
 from email.message import EmailMessage
 from pathlib import Path
@@ -22,6 +28,49 @@ GMAIL_SCOPES = [
     "https://www.googleapis.com/auth/gmail.compose",
     "https://www.googleapis.com/auth/gmail.modify",
 ]
+
+
+def plain_text_to_html(body: str) -> str:
+    """템플릿 plain text를 MailSuite 추적이 가능한 단순 HTML로 변환한다."""
+    text = body or ""
+    # 이미 HTML 문서/본문처럼 보이면 그대로 사용
+    stripped = text.lstrip().lower()
+    if stripped.startswith("<!doctype html") or stripped.startswith("<html"):
+        return text
+    if "<br" in stripped or "<p" in stripped or "<div" in stripped:
+        return text
+
+    escaped = html.escape(text)
+    # 개행 유지 (Gmail 작성창 rich text에서 줄바꿈이 보이도록)
+    with_breaks = (
+        escaped.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>\n")
+    )
+    return (
+        "<!DOCTYPE html>\n"
+        '<html><head><meta charset="utf-8"></head>'
+        '<body style="font-family:Arial,Helvetica,sans-serif;'
+        'font-size:14px;line-height:1.5;color:#222;">'
+        f"{with_breaks}"
+        "</body></html>"
+    )
+
+
+def default_open_browser() -> bool:
+    """개인 PC에서는 브라우저 OAuth를 기본으로 연다.
+
+    Cloud Agent / CI / DISPLAY 없는 Linux 는 수동 코드 인증으로 둔다.
+    CONTACT_CREATOR_GMAIL_BROWSER=1|0 으로 강제할 수 있다.
+    """
+    override = os.environ.get("CONTACT_CREATOR_GMAIL_BROWSER", "").strip().lower()
+    if override in {"1", "true", "yes", "on"}:
+        return True
+    if override in {"0", "false", "no", "off"}:
+        return False
+    if os.environ.get("CURSOR_AGENT") or os.environ.get("CI"):
+        return False
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        return False
+    return True
 
 
 @dataclass
@@ -65,9 +114,12 @@ class GmailDraftClient:
     def authorize(
         self,
         *,
-        open_browser: bool = True,
+        open_browser: bool | None = None,
         auth_code: str | None = None,
     ) -> Credentials:
+        if open_browser is None:
+            open_browser = default_open_browser()
+
         creds: Credentials | None = None
         if self.token_path.exists():
             creds = Credentials.from_authorized_user_file(
@@ -108,7 +160,6 @@ class GmailDraftClient:
         for uri in uris:
             if isinstance(uri, str) and "localhost" in uri:
                 return uri.rstrip("/")
-        # Google Desktop 클라이언트의 기본값
         return "http://localhost"
 
     def start_manual_auth(self) -> str:
@@ -170,8 +221,7 @@ class GmailDraftClient:
 
     def service(self):
         if self._service is None:
-            # 기존 토큰이 있으면 사용. 없으면 ManualAuthRequired.
-            creds = self.authorize(open_browser=False)
+            creds = self.authorize(open_browser=default_open_browser())
             self._service = build("gmail", "v1", credentials=creds)
         return self._service
 
@@ -182,18 +232,25 @@ class GmailDraftClient:
         subject: str,
         body: str,
         from_email: str | None = None,
-        html: bool = False,
+        html: bool = True,
     ) -> GmailDraft:
+        """Gmail 초안 생성.
+
+        html=True(기본): text/plain + text/html multipart.
+        MailSuite 추적은 HTML 본문이 필요하므로 기본값을 HTML로 둔다.
+        """
         message = EmailMessage()
         message["To"] = to_email
         message["Subject"] = subject
         if from_email:
             message["From"] = from_email
+
+        plain = body or ""
         if html:
-            message.set_content(body)
-            message.add_alternative(body, subtype="html")
+            message.set_content(plain)
+            message.add_alternative(plain_text_to_html(plain), subtype="html")
         else:
-            message.set_content(body)
+            message.set_content(plain)
 
         raw = base64.urlsafe_b64encode(message.as_bytes()).decode("utf-8")
         created = (

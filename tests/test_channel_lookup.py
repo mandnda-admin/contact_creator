@@ -2,6 +2,7 @@ from contact_creator.channel_lookup import (
     classify_channel_query,
     is_probably_url,
     is_youtube_channel_url,
+    is_youtube_resolvable_url,
 )
 
 
@@ -34,12 +35,31 @@ def test_classify_handle_and_urls():
     assert q.value == "legacyName"
 
 
-def test_video_url_is_not_channel_url_and_falls_back_to_search():
-    watch = "https://www.youtube.com/watch?v=abc123"
+def test_video_url_resolves_to_video_id():
+    watch = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
     assert is_youtube_channel_url(watch) is False
+    assert is_youtube_resolvable_url(watch) is True
     assert is_probably_url(watch) is True
     q = classify_channel_query(watch)
-    assert q.kind == "search"
+    assert q.kind == "video_id"
+    assert q.value == "dQw4w9WgXcQ"
+
+    short = "https://youtu.be/dQw4w9WgXcQ"
+    assert is_youtube_resolvable_url(short) is True
+    q = classify_channel_query(short)
+    assert q.kind == "video_id"
+    assert q.value == "dQw4w9WgXcQ"
+
+    shorts = "https://www.youtube.com/shorts/dQw4w9WgXcQ"
+    q = classify_channel_query(shorts)
+    assert q.kind == "video_id"
+    assert q.value == "dQw4w9WgXcQ"
+
+
+def test_non_youtube_url_is_invalid():
+    q = classify_channel_query("https://google.com")
+    assert q.kind == "invalid_url"
+    assert is_youtube_resolvable_url("https://google.com") is False
 
 
 def test_plain_text_is_search():
@@ -53,3 +73,4 @@ def test_empty_query():
     assert q.kind == "search"
     assert q.value == ""
     assert is_youtube_channel_url("") is False
+    assert is_youtube_resolvable_url("") is False

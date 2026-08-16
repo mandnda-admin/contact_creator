@@ -9,7 +9,7 @@ if (-not (Test-Path $python)) {
 }
 Write-Host "Starting Gmail OAuth. Allow access in the browser."
 if (Test-Path $cc) {
-    & $cc gmail-auth
+    & $cc gmail-auth --browser
 } else {
-    & $python -c "import sys; from contact_creator.cli import app; sys.argv=['contact-creator','gmail-auth']; app()"
+    & $python -c "import sys; from contact_creator.cli import app; sys.argv=['contact-creator','gmail-auth','--browser']; app()"
 }

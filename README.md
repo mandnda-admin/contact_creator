@@ -111,11 +111,19 @@ Mailsuite는 공개 예약 API가 없어, **Gmail 초안 생성(API) + Chrome �
 contact-creator gmail-auth
 ```
 
-4. MailSuite가 설치된 Chrome을 디버깅 포트로 실행 (예시):
+4. MailSuite가 설치된 **평소 Chrome 프로필**을 디버깅 포트로 실행:
 
 ```bash
-google-chrome --remote-debugging-port=9222 --user-data-dir="$HOME/.config/contact-creator-chrome"
+# 권장: 스크립트 사용 (기본이 일반 Chrome 프로필)
+./scripts/start-chrome-debug.sh          # Mac/Linux
+Chrome디버그.bat                          # Windows
+
+# 또는 직접 (예시: Linux)
+google-chrome --remote-debugging-port=9222 \
+  --user-data-dir="$HOME/.config/google-chrome"
 ```
+
+기존 Chrome 창을 모두 종료한 뒤 실행하세요. 열린 창에 MailSuite 아이콘이 보여야 합니다.
 
 ### 사용
 

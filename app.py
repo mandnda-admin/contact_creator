@@ -16,7 +16,10 @@ import streamlit as st
 
 # from contact_creator.accounts import load_accounts  # SMTP 경로 재활성화 시 사용
 # from contact_creator.mailer import Mailer  # SMTP 직접 발송 비활성화
-from contact_creator.channel_lookup import is_youtube_channel_url
+from contact_creator.channel_lookup import (
+    classify_channel_query,
+    is_youtube_resolvable_url,
+)
 from contact_creator.config import get_settings
 from contact_creator.creator_store import CreatorStore
 from contact_creator.filters import apply_content_filters
@@ -177,13 +180,19 @@ def render_compose_channel_picker() -> None:
         "채널명/URL",
         key="compose_channel_query",
         placeholder="예: 채널명 또는 https://www.youtube.com/@handle",
-        help="비어 있으면 검색할 수 없습니다.",
+        help="유튜브 채널/영상 URL이면 연결된 채널 정보를 가져와 메일 작성을 시작합니다.",
     )
     query_text = str(st.session_state.get("compose_channel_query") or "").strip()
     can_search = bool(query_text)
+    query_kind = classify_channel_query(query_text).kind if can_search else ""
 
-    if can_search and is_youtube_channel_url(query_text):
-        st.caption("유튜브 채널 URL로 인식됩니다. 해당 채널을 직접 조회합니다.")
+    if can_search and is_youtube_resolvable_url(query_text):
+        if query_kind == "video_id":
+            st.caption("유튜브 영상 URL로 인식됩니다. 해당 영상의 채널 정보를 조회합니다.")
+        else:
+            st.caption("유튜브 채널 URL로 인식됩니다. 해당 채널을 직접 조회합니다.")
+    elif can_search and query_kind == "invalid_url":
+        st.caption("유튜브 채널/영상 URL이 아닙니다. 올바른 유튜브 URL 또는 채널명을 입력하세요.")
     elif can_search:
         st.caption("텍스트로 채널을 검색합니다. 결과가 여러 개면 아래에서 선택하세요.")
 
@@ -194,13 +203,25 @@ def render_compose_channel_picker() -> None:
     )
 
     if search_clicked:
+        if query_kind == "invalid_url":
+            st.error(
+                "입력한 URL이 유튜브 채널과 연결되지 않습니다. "
+                "채널 URL(@핸들, /channel/…) 또는 영상 URL을 입력하세요."
+            )
+            return
         try:
             client = get_youtube_client()
-            with st.spinner("채널 검색 중..."):
+            with st.spinner("채널 정보 조회 중..."):
                 found = client.lookup_channels(query_text, max_results=20)
             st.session_state.compose_channel_candidates = found
             if not found:
-                st.warning("검색 결과가 없습니다. 다른 채널명/URL을 입력해 보세요.")
+                if is_youtube_resolvable_url(query_text):
+                    st.warning(
+                        "해당 유튜브 URL에서 채널을 찾지 못했습니다. "
+                        "URL이 올바른지 확인해 주세요."
+                    )
+                else:
+                    st.warning("검색 결과가 없습니다. 다른 채널명/URL을 입력해 보세요.")
             elif len(found) == 1:
                 select_channel_on_compose(found[0])
                 st.success(f"채널 선택: {found[0].title}")
@@ -237,7 +258,7 @@ def page_search() -> None:
     with st.form("search_form"):
         col1, col2, col3 = st.columns(3)
         with col1:
-            keyword = st.text_input("키워드", value="스파이더맨")
+            keyword = st.text_input("키워드", value="")
             days = st.number_input("최근 N일", min_value=1, value=3, step=1)
         with col2:
             min_views = st.number_input("최소 조회수", min_value=0, value=1000, step=1000)
@@ -573,15 +594,24 @@ def page_compose() -> None:
     st.info(f"예약 규칙: {format_schedule_ko(decision)}")
     st.caption(
         "Gmail Draft를 만든 뒤, 로컬 Chrome의 MailSuite로 예약/발송합니다. "
-        "Cloud Agent GUI는 PC Chrome(127.0.0.1:9222)에 직접 연결할 수 없으므로 "
-        "기본은 Draft 생성 + 수동 예약입니다."
+        "① Chrome 모두 종료 → ② Chrome디버그.bat (MailSuite : detected 확인) → "
+        "③ 열린 Gmail에 MailSuite 아이콘 확인 → ④ 자동화 ON 후 발송."
     )
+    # Cloud Agent 등에서는 기본 OFF, 개인 PC Streamlit은 기본 ON
+    _default_browser = True
+    try:
+        import os
+
+        if os.environ.get("CURSOR_AGENT") or os.environ.get("CI"):
+            _default_browser = False
+    except Exception:  # noqa: BLE001
+        _default_browser = True
     run_browser = st.checkbox(
         "Chrome 자동화로 Mailsuite 예약까지 실행 (로컬 Streamlit에서만 가능)",
-        value=False,
+        value=_default_browser,
         help=(
-            "Cloud Agent에서는 PC의 Chrome에 연결되지 않습니다. "
-            "로컬에서 streamlit run app.py 를 실행할 때만 켜세요."
+            "로컬에서 streamlit/시작_GUI 를 실행하고 Chrome디버그.bat 으로 "
+            "Chrome(9222)을 켠 뒤 사용하세요. Cloud Agent에서는 끄세요."
         ),
     )
     headed_fallback = False
@@ -754,7 +784,22 @@ def page_compose() -> None:
                     st.session_state.page = "creators"
                     st.rerun()
         except Exception as exc:  # noqa: BLE001
-            st.error(f"Gmail/Mailsuite 처리 실패: {exc}")
+            from contact_creator.gmail_drafts import ManualAuthRequired
+
+            if isinstance(exc, ManualAuthRequired):
+                st.error(
+                    "Gmail 인증이 필요합니다. "
+                    "개인 PC에서는 `Gmail인증.bat`(또는 `./scripts/gmail-auth.sh`)을 "
+                    "먼저 실행해 브라우저에서 로그인해 주세요."
+                )
+                st.markdown(f"[Google 로그인 열기]({exc.auth_url})")
+                st.code(
+                    "Windows: Gmail인증.bat\n"
+                    "Mac/Linux: ./scripts/gmail-auth.sh\n"
+                    "수동 완료: contact-creator gmail-auth --code <코드>"
+                )
+            else:
+                st.error(f"Gmail/Mailsuite 처리 실패: {exc}")
 
         # --- SMTP 직접 발송 (비활성화) ---
         # try:
